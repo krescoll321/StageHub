@@ -1,17 +1,16 @@
 from ortools.sat.python import cp_model
 
 
-# ============================================================
 # STAGE HUB REHEARSAL SCHEDULER PROTOTYPE
 # Google OR-Tools CP-SAT
-# ============================================================
 
 
-# ------------------------------------------------------------
+
+
 # CAST
 #
 # character -> actor
-# ------------------------------------------------------------
+
 
 cast = {
     "Romeo": "Alice",
@@ -21,11 +20,9 @@ cast = {
 }
 
 
-# ------------------------------------------------------------
 # SCENES
 #
 # Each scene contains the characters required for rehearsal.
-# ------------------------------------------------------------
 
 scenes = {
     "Scene 1": ["Romeo", "Juliet"],
@@ -35,12 +32,10 @@ scenes = {
 }
 
 
-# ------------------------------------------------------------
 # SCENE PRIORITY
-#
 # Higher number = more important.
 # The solver will try to place important scenes earlier.
-# ------------------------------------------------------------
+
 
 scene_priority = {
     "Scene 1": 5,
@@ -50,9 +45,9 @@ scene_priority = {
 }
 
 
-# ------------------------------------------------------------
+
 # REHEARSAL TIME SLOTS
-# ------------------------------------------------------------
+
 
 time_slots = [
     "Monday 6 PM",
@@ -64,11 +59,9 @@ time_slots = [
 ]
 
 
-# ------------------------------------------------------------
 # DAY FOR EACH TIME SLOT
-#
 # Used for daily rehearsal limits.
-# ------------------------------------------------------------
+
 
 slot_day = {
     "Monday 6 PM": "Monday",
@@ -89,9 +82,8 @@ days = [
 ]
 
 
-# ------------------------------------------------------------
 # REHEARSAL ROOMS
-# ------------------------------------------------------------
+
 
 rooms = [
     "Main Stage",
@@ -99,12 +91,11 @@ rooms = [
 ]
 
 
-# ------------------------------------------------------------
+
 # ACTOR AVAILABILITY
-#
 # True  = actor is available
 # False = actor has a conflict
-# ------------------------------------------------------------
+
 
 availability = {
 
@@ -154,12 +145,11 @@ availability = {
 }
 
 
-# ------------------------------------------------------------
+
 # ROOM AVAILABILITY
-#
 # True  = room available
 # False = room cannot be used
-# ------------------------------------------------------------
+
 
 room_availability = {
 
@@ -187,30 +177,27 @@ room_availability = {
 }
 
 
-# ------------------------------------------------------------
 # MAXIMUM REHEARSALS PER ACTOR PER DAY
-#
 # For this prototype, each time slot is one rehearsal block.
-# ------------------------------------------------------------
+
 
 max_rehearsals_per_actor_per_day = 2
 
 
-# ============================================================
+
 # CREATE CP-SAT MODEL
-# ============================================================
+
 
 model = cp_model.CpModel()
 
 
-# ------------------------------------------------------------
+
 # DECISION VARIABLES
-#
 # schedule[(scene, slot, room)]
-#
+
 # 1 = scene happens in that slot and room
 # 0 = it does not
-# ------------------------------------------------------------
+
 
 schedule = {}
 
@@ -226,11 +213,9 @@ for scene in scenes:
             )
 
 
-# ============================================================
 # CONSTRAINT 1
-#
 # Every scene must be rehearsed exactly once.
-# ============================================================
+
 
 for scene in scenes:
 
@@ -246,11 +231,10 @@ for scene in scenes:
     )
 
 
-# ============================================================
+
 # CONSTRAINT 2
-#
+
 # A room can only host one scene at a time.
-# ============================================================
 
 for slot in time_slots:
 
@@ -267,11 +251,10 @@ for slot in time_slots:
         )
 
 
-# ============================================================
 # CONSTRAINT 3
-#
+
 # Respect room availability.
-# ============================================================
+
 
 for room in rooms:
 
@@ -286,11 +269,10 @@ for room in rooms:
                 )
 
 
-# ============================================================
 # HELPER FUNCTION
-#
+
 # Returns actors required for a scene.
-# ============================================================
+
 
 def get_scene_actors(scene):
 
@@ -307,11 +289,11 @@ def get_scene_actors(scene):
     return actors
 
 
-# ============================================================
+
 # CONSTRAINT 4
-#
+
 # Respect actor availability.
-# ============================================================
+
 
 for scene in scenes:
 
@@ -330,11 +312,11 @@ for scene in scenes:
                     )
 
 
-# ============================================================
+
 # CONSTRAINT 5
-#
+
 # An actor cannot be in two scenes at the same time.
-# ============================================================
+
 
 all_actors = list(set(cast.values()))
 
@@ -364,11 +346,9 @@ for actor in all_actors:
             )
 
 
-# ============================================================
 # CONSTRAINT 6
-#
+
 # Limit how many rehearsals an actor can attend in one day.
-# ============================================================
 
 for actor in all_actors:
 
@@ -400,11 +380,9 @@ for actor in all_actors:
             )
 
 
-# ============================================================
 # OBJECTIVE
-#
+
 # Try to place higher priority scenes earlier.
-# ============================================================
 
 objective_terms = []
 
@@ -434,9 +412,9 @@ model.Maximize(
 )
 
 
-# ============================================================
+
 # SOLVE
-# ============================================================
+
 
 solver = cp_model.CpSolver()
 
@@ -444,9 +422,9 @@ solver = cp_model.CpSolver()
 status = solver.Solve(model)
 
 
-# ============================================================
+
 # BUILD RESULT
-# ============================================================
+
 
 results = []
 
@@ -487,9 +465,8 @@ if status in (
                     })
 
 
-# ============================================================
 # DISPLAY SCHEDULE
-# ============================================================
+
 
 if results:
 
@@ -542,9 +519,9 @@ else:
     )
 
 
-# ============================================================
+
 # SOLVER STATISTICS
-# ============================================================
+
 
 print()
 print("SOLVER STATISTICS")
