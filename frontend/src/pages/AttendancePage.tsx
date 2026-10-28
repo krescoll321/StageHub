@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import '../styles/Attendance.css'
 import { rehearsalScenes } from '../data/rehearsalData'
 
 type AttendanceStatus =

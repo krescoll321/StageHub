@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import '../styles/Report.css'
 
 type RehearsalReport = {
   date: string
