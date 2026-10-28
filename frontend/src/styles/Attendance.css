@@ -1,0 +1,26 @@
+/* Attendance */
+.attendance-summary {
+  display: flex;
+  gap: 16px;
+  margin: 24px 0;
+}
+
+.summary-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 130px;
+  padding: 14px 18px;
+  background-color: white;
+  border: 1px solid #ededed;
+  border-radius: 8px;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
+}
+
+.summary-item .status-badge {
+  margin-left: 0;
+}
+
+.summary-item strong {
+  font-size: 20px;
+}
