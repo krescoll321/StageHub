@@ -1,6 +1,5 @@
 
 import { useState } from 'react'
-import '../styles/UserManagement.css'
 import {
   permissions,
   rolePermissions,
@@ -8,157 +7,354 @@ import {
   type StageHubUser,
   type UserRole
 } from '../types/permissions'
+import '../styles/UserManagement.css'
 
-/* Temporary Test Users */
+type UserManagementPageProps = {
+  users: StageHubUser[]
+  onUsersChange: (users: StageHubUser[]) => void
+}
 
-const initialUsers: StageHubUser[] = [
-  {
-    id: '1',
-    name: 'Demo Administrator',
-    email: 'admin@stagehub.com',
-    role: 'Administrator',
-    permissions: [...rolePermissions.Administrator]
-  },
-  {
-    id: '2',
-    name: 'Test Performer',
-    email: 'performer@stagehub.com',
-    role: 'Performer',
-    permissions: [...rolePermissions.Performer]
-  },
-  {
-    id: '3',
-    name: 'Test Stage Manager',
-    email: 'manager@stagehub.com',
-    role: 'Stage Manager',
-    permissions: [...rolePermissions['Stage Manager']]
-  }
+const roles: UserRole[] = [
+  'Administrator',
+  'Stage Manager',
+  'Performer',
+  'Designer'
 ]
 
-function UserManagementPage() {
-  const [users, setUsers] = useState<StageHubUser[]>(initialUsers)
-  const [selectedUserId, setSelectedUserId] = useState('2')
+const permissionLabels: Record<Permission, string> = {
+  'dashboard.view': 'View Dashboard',
+  'schedule.view': 'View Schedule',
+  'schedule.edit': 'Manage Schedule',
+  'roster.view': 'View Roster',
+  'roster.edit': 'Manage Roster',
+  'attendance.view': 'View Attendance',
+  'attendance.edit': 'Manage Attendance',
+  'reports.view': 'View Reports',
+  'reports.create': 'Create Reports',
+  'users.manage': 'Manage Users'
+}
 
-  const selectedUser = users.find(user => user.id === selectedUserId)
+function UserManagementPage({
+  users,
+  onUsersChange
+}: UserManagementPageProps) {
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(
+    null
+  )
+  const [search, setSearch] = useState('')
 
-  /* Update a User's Role */
+  const selectedUser = users.find(
+    user => user.id === selectedUserId
+  )
 
-  function changeRole(userId: string, role: UserRole) {
-    setUsers(previous =>
-      previous.map(user =>
-        user.id === userId
-          ? {
-              ...user,
-              role,
-              permissions: [...rolePermissions[role]]
-            }
-          : user
-      )
+  const filteredUsers = users.filter(user => {
+    const query = search.trim().toLowerCase()
+
+    return (
+      user.name.toLowerCase().includes(query) ||
+      user.email.toLowerCase().includes(query) ||
+      user.role.toLowerCase().includes(query)
     )
+  })
+
+  const administratorCount = users.filter(
+    user => user.role === 'Administrator'
+  ).length
+
+  const performerCount = users.filter(
+    user => user.role === 'Performer'
+  ).length
+
+  function updateUser(
+    userId: string,
+    changes: Partial<StageHubUser>
+  ) {
+    const updatedUsers = users.map(user =>
+      user.id === userId
+        ? { ...user, ...changes }
+        : user
+    )
+
+    onUsersChange(updatedUsers)
   }
 
-  /* Change an Individual Permission */
+  function changeRole(userId: string, role: UserRole) {
+    const user = users.find(account => account.id === userId)
 
-  function togglePermission(userId: string, permission: Permission) {
-    setUsers(previous =>
-      previous.map(user => {
-        if (user.id !== userId) return user
+    if (!user) return
 
-        const alreadyAllowed = user.permissions.includes(permission)
+    const remainingAdministrators = users.filter(
+      account => account.role === 'Administrator'
+    ).length
 
-        return {
-          ...user,
-          permissions: alreadyAllowed
-            ? user.permissions.filter(item => item !== permission)
-            : [...user.permissions, permission]
-        }
-      })
-    )
+    if (
+      user.role === 'Administrator' &&
+      role !== 'Administrator' &&
+      remainingAdministrators <= 1
+    ) {
+      alert('At least one administrator must remain.')
+      return
+    }
+
+    updateUser(userId, {
+      role,
+      permissions: [...rolePermissions[role]]
+    })
+  }
+
+  function togglePermission(
+    userId: string,
+    permission: Permission
+  ) {
+    const user = users.find(account => account.id === userId)
+
+    if (!user) return
+
+    if (
+      user.role === 'Administrator' &&
+      permission === 'users.manage' &&
+      user.permissions.includes(permission)
+    ) {
+      const otherAdministratorsWithAccess = users.some(
+        account =>
+          account.id !== userId &&
+          account.role === 'Administrator' &&
+          account.permissions.includes('users.manage')
+      )
+
+      if (!otherAdministratorsWithAccess) {
+        alert('At least one administrator must retain user management access.')
+        return
+      }
+    }
+
+    const updatedPermissions = user.permissions.includes(permission)
+      ? user.permissions.filter(item => item !== permission)
+      : [...user.permissions, permission]
+
+    updateUser(userId, {
+      permissions: updatedPermissions
+    })
+  }
+
+  function resetPermissions(userId: string) {
+    const user = users.find(account => account.id === userId)
+
+    if (!user) return
+
+    updateUser(userId, {
+      permissions: [...rolePermissions[user.role]]
+    })
   }
 
   return (
-    <div>
+    <div className="user-management-page">
       <div className="page-header">
         <div>
           <h1>User Management</h1>
-          <p>Manage Stage Hub accounts, roles, and access permissions.</p>
+          <p>
+            Manage Stage Hub accounts, roles, and access permissions.
+          </p>
+        </div>
+      </div>
+
+      <div className="user-management-stats">
+        <div className="user-management-stat">
+          <span>Total Users</span>
+          <strong>{users.length}</strong>
+        </div>
+
+        <div className="user-management-stat">
+          <span>Administrators</span>
+          <strong>{administratorCount}</strong>
+        </div>
+
+        <div className="user-management-stat">
+          <span>Performers</span>
+          <strong>{performerCount}</strong>
         </div>
       </div>
 
       <div className="user-management-layout">
-        <section className="user-list-panel">
-          <h2>Users</h2>
-
-          {users.map(user => (
-            <button
-              key={user.id}
-              type="button"
-              className={
-                selectedUserId === user.id
-                  ? 'user-list-item selected'
-                  : 'user-list-item'
-              }
-              onClick={() => setSelectedUserId(user.id)}
-            >
-              <strong>{user.name}</strong>
-              <span>{user.role}</span>
-            </button>
-          ))}
-        </section>
-
-        {selectedUser && (
-          <section className="user-details-panel">
-            <h2>{selectedUser.name}</h2>
-            <p>{selectedUser.email}</p>
-
-            <label htmlFor="user-role">Assigned Role</label>
-            <select
-              id="user-role"
-              value={selectedUser.role}
-              onChange={event =>
-                changeRole(
-                  selectedUser.id,
-                  event.target.value as UserRole
-                )
-              }
-            >
-              {Object.keys(rolePermissions).map(role => (
-                <option key={role} value={role}>
-                  {role}
-                </option>
-              ))}
-            </select>
-
-            <h3>Individual Permissions</h3>
-            <p>
-              Select which actions this user is allowed to perform.
-            </p>
-
-            <div className="permissions-grid">
-              {permissions.map(permission => (
-                <label
-                  key={permission}
-                  className="permission-item"
-                >
-                  <input
-                    type="checkbox"
-                    checked={selectedUser.permissions.includes(permission)}
-                    onChange={() =>
-                      togglePermission(selectedUser.id, permission)
-                    }
-                  />
-
-                  <span>{permission.replace('.', ' / ')}</span>
-                </label>
-              ))}
+        <section className="user-management-panel">
+          <div className="user-management-panel-heading">
+            <div>
+              <h2>User Accounts</h2>
+              <p>Select an account to manage its permissions.</p>
             </div>
 
-            <p className="permissions-note">
-              Changes are stored temporarily for this demo session.
-              They are not saved to the database.
-            </p>
-          </section>
-        )}
+            <span className="user-management-count">
+              {users.length} users
+            </span>
+          </div>
+
+          <div className="user-management-search">
+            <label htmlFor="user-search">Search Users</label>
+
+            <input
+              id="user-search"
+              type="search"
+              placeholder="Search by name, email, or role..."
+              value={search}
+              onChange={event => setSearch(event.target.value)}
+            />
+          </div>
+
+          <div className="user-management-user-list">
+            {filteredUsers.length === 0 ? (
+              <div className="user-management-empty">
+                No users match your search.
+              </div>
+            ) : (
+              filteredUsers.map(user => (
+                <button
+                  type="button"
+                  key={user.id}
+                  className={
+                    selectedUserId === user.id
+                      ? 'user-management-user selected'
+                      : 'user-management-user'
+                  }
+                  onClick={() => setSelectedUserId(user.id)}
+                >
+                  <span className="user-management-avatar">
+                    {user.name.charAt(0).toUpperCase()}
+                  </span>
+
+                  <span className="user-management-user-info">
+                    <strong>{user.name}</strong>
+                    <small>{user.email}</small>
+                    <span className="user-management-role">
+                      {user.role}
+                    </span>
+                  </span>
+
+                  <span className="user-management-chevron">
+                    ›
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        </section>
+
+        <section className="user-management-panel">
+          {!selectedUser ? (
+            <div className="user-management-placeholder">
+              <div className="user-management-placeholder-icon">
+                <span>⚙</span>
+              </div>
+
+              <h2>Account Settings</h2>
+              <p>
+                Select a user from the list to edit their role
+                and individual permissions.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="user-management-panel-heading">
+                <div>
+                  <h2>Account Settings</h2>
+                  <p>Manage this user's Stage Hub access.</p>
+                </div>
+              </div>
+
+              <div className="user-management-selected-user">
+                <span className="user-management-avatar large">
+                  {selectedUser.name.charAt(0).toUpperCase()}
+                </span>
+
+                <div>
+                  <h3>{selectedUser.name}</h3>
+                  <p>{selectedUser.email}</p>
+                  <span className="user-management-role">
+                    {selectedUser.role}
+                  </span>
+                </div>
+              </div>
+
+              <div className="user-management-role-field">
+                <label htmlFor="user-role">
+                  Assigned Role
+                </label>
+
+                <select
+                  id="user-role"
+                  value={selectedUser.role}
+                  onChange={event =>
+                    changeRole(
+                      selectedUser.id,
+                      event.target.value as UserRole
+                    )
+                  }
+                >
+                  {roles.map(role => (
+                    <option key={role} value={role}>
+                      {role}
+                    </option>
+                  ))}
+                </select>
+
+                <p>
+                  Changing a role applies its default permissions.
+                  You can customize them below.
+                </p>
+              </div>
+
+              <div className="user-management-permissions-heading">
+                <div>
+                  <h3>Individual Permissions</h3>
+                  <p>
+                    Choose which features this account can access.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  className="user-management-reset-button"
+                  onClick={() => resetPermissions(selectedUser.id)}
+                >
+                  Reset Defaults
+                </button>
+              </div>
+
+              <div className="user-management-permission-list">
+                {permissions.map(permission => (
+                  <label
+                    key={permission}
+                    className="user-management-permission"
+                  >
+                    <span className="user-management-permission-info">
+                      <strong>
+                        {permissionLabels[permission]}
+                      </strong>
+                      <small>{permission}</small>
+                    </span>
+
+                    <input
+                      type="checkbox"
+                      checked={selectedUser.permissions.includes(
+                        permission
+                      )}
+                      onChange={() =>
+                        togglePermission(
+                          selectedUser.id,
+                          permission
+                        )
+                      }
+                    />
+                  </label>
+                ))}
+              </div>
+
+              <div className="user-management-save-note">
+                <span>✓</span>
+                Changes are saved automatically in this browser.
+              </div>
+            </>
+          )}
+        </section>
       </div>
     </div>
   )

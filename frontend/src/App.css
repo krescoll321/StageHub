@@ -79,7 +79,12 @@
   background-color: #b82b00;
 }
 
-.main-content button:active {
+.main-content button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.main-content button:active:not(:disabled) {
   transform: scale(0.97);
 }
 
