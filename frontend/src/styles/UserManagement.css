@@ -1,91 +1,442 @@
 
-/* User management */
-.user-management-layout {
+.user-management-page {
+  width: 100%;
+  max-width: 1200px;
+}
+
+.user-management-page .page-header {
+  margin-bottom: 28px;
+}
+
+.user-management-page .page-header h1 {
+  margin: 0 0 8px;
+  color: #222;
+  font-size: 28px;
+  font-weight: 700;
+}
+
+.user-management-page .page-header p {
+  margin: 0;
+  color: #777;
+  font-size: 14px;
+}
+
+.user-management-stats {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
-  gap: 24px;
-  margin-top: 24px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  margin-bottom: 26px;
 }
 
-.user-list-panel,
-.user-details-panel {
-  padding: 24px;
-  background: white;
-  border: 1px solid #ededed;
-  border-top: 4px solid #f47920;
-  border-radius: 8px;
-}
-
-.user-list-panel h2,
-.user-details-panel h2 {
-  margin-top: 0;
-}
-
-.main-content .user-list-item {
+.user-management-stat {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 5px;
-  width: 100%;
-  margin-bottom: 8px;
-  padding: 12px;
-  background: #f5f5f5;
-  color: #222222;
-  text-align: left;
-}
-
-.main-content .user-list-item:hover {
-  background: #ededed;
-}
-
-.main-content .user-list-item.selected {
-  background: #f47920;
-  color: #222222;
-}
-
-.user-list-item span {
-  font-size: 12px;
-}
-
-.permissions-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-  margin-top: 20px;
+  padding: 22px 24px;
+  background: #fff;
+  border: 1px solid #e7e7e7;
+  border-top: 4px solid #f47920;
+  border-radius: 12px;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.04);
 }
 
-.main-content .permission-item {
+.user-management-stat span {
+  color: #666;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.user-management-stat strong {
+  color: #222;
+  font-size: 34px;
+  font-weight: 700;
+}
+
+.user-management-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  align-items: start;
+  gap: 20px;
+}
+
+.user-management-panel {
+  min-width: 0;
+  padding: 26px;
+  background: #fff;
+  border: 1px solid #e7e7e7;
+  border-radius: 14px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04);
+}
+
+.user-management-panel-heading {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 22px;
+}
+
+.user-management-page .user-management-panel-heading h2 {
+  margin: 0 0 6px;
+  color: #222;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.user-management-panel-heading p {
   margin: 0;
-  padding: 12px;
+  color: #777;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.user-management-count {
+  flex-shrink: 0;
+  padding: 6px 10px;
   background: #f5f5f5;
-  border-radius: 6px;
-  font-weight: 400;
-  cursor: pointer;
+  border-radius: 20px;
+  color: #666;
+  font-size: 12px;
+  font-weight: 600;
 }
 
-.main-content .permission-item input {
-  min-width: auto;
-  width: 17px;
-  height: 17px;
-  accent-color: #f47920;
+.user-management-search {
+  margin-bottom: 20px;
 }
 
-.permissions-note {
-  margin-top: 24px;
-  color: #666666;
+.user-management-page .user-management-search label {
+  display: block;
+  margin: 0 0 8px;
+  color: #333;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.user-management-page .user-management-search input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 12px 14px;
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  color: #222;
   font-size: 13px;
 }
 
-/* Smaller screens */
-@media (max-width: 800px) {
+.user-management-page .user-management-search input:focus {
+  outline: none;
+  border-color: #f47920;
+  box-shadow: 0 0 0 3px rgba(244, 121, 32, 0.12);
+}
+
+.user-management-user-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.user-management-page .user-management-user {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 15px;
+  background: #fafafa;
+  border: 1px solid #eee;
+  border-radius: 10px;
+  color: #222;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.user-management-page .user-management-user:hover {
+  background: #fff6ef;
+  border-color: #f47920;
+}
+
+.user-management-page .user-management-user.selected {
+  background: #fff0e5;
+  border-color: #f47920;
+  box-shadow: inset 3px 0 0 #f47920;
+}
+
+.user-management-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 42px;
+  height: 42px;
+  background: #fff0e5;
+  border-radius: 50%;
+  color: #c84b18;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.user-management-avatar.large {
+  width: 58px;
+  height: 58px;
+  font-size: 22px;
+}
+
+.user-management-user-info {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  gap: 5px;
+  flex: 1;
+}
+
+.user-management-user-info strong {
+  color: #222;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.user-management-user-info small {
+  color: #777;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.user-management-role {
+  display: inline-block;
+  padding: 5px 9px;
+  background: #f0f0f0;
+  border-radius: 20px;
+  color: #555;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.user-management-chevron {
+  color: #999;
+  font-size: 24px;
+  font-weight: 400;
+}
+
+.user-management-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 340px;
+  padding: 30px 15px;
+  text-align: center;
+}
+
+.user-management-placeholder-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: 20px;
+  background: #fff0e5;
+  border-radius: 18px;
+  color: #e86b16;
+  font-size: 30px;
+}
+
+.user-management-page .user-management-placeholder h2 {
+  margin: 0 0 10px;
+  color: #222;
+  font-size: 20px;
+}
+
+.user-management-placeholder p {
+  max-width: 280px;
+  margin: 0;
+  color: #777;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.user-management-selected-user {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  margin-bottom: 26px;
+  padding: 18px;
+  background: #fafafa;
+  border: 1px solid #eee;
+  border-radius: 10px;
+}
+
+.user-management-page .user-management-selected-user h3 {
+  margin: 0 0 5px;
+  color: #222;
+  font-size: 18px;
+}
+
+.user-management-selected-user p {
+  margin: 0 0 8px;
+  color: #777;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.user-management-role-field {
+  margin-bottom: 28px;
+}
+
+.user-management-page .user-management-role-field label {
+  display: block;
+  margin: 0 0 8px;
+  color: #333;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.user-management-page .user-management-role-field select {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 12px;
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  color: #222;
+  font-size: 13px;
+}
+
+.user-management-role-field p {
+  margin: 9px 0 0;
+  color: #888;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.user-management-permissions-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.user-management-page .user-management-permissions-heading h3 {
+  margin: 0 0 5px;
+  color: #222;
+  font-size: 17px;
+}
+
+.user-management-permissions-heading p {
+  margin: 0;
+  color: #777;
+  font-size: 12px;
+}
+
+.user-management-page .user-management-reset-button {
+  flex-shrink: 0;
+  padding: 9px 12px;
+  background: #333;
+  border: none;
+  border-radius: 7px;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.user-management-page .user-management-reset-button:hover {
+  background: #111;
+}
+
+.user-management-permission-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.user-management-page .user-management-permission {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+  margin: 0;
+  padding: 13px 15px;
+  background: #fafafa;
+  border: 1px solid #eee;
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.user-management-page .user-management-permission:hover {
+  background: #fff8f2;
+}
+
+.user-management-permission-info {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.user-management-permission-info strong {
+  color: #333;
+  font-size: 13px;
+}
+
+.user-management-permission-info small {
+  color: #888;
+  font-size: 11px;
+}
+
+.user-management-page .user-management-permission input {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: #f47920;
+  cursor: pointer;
+}
+
+.user-management-save-note {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 22px;
+  padding: 13px;
+  background: #f7f7f7;
+  border-radius: 8px;
+  color: #666;
+  font-size: 12px;
+}
+
+.user-management-save-note span {
+  color: #25834c;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.user-management-empty {
+  padding: 30px;
+  color: #777;
+  font-size: 13px;
+  text-align: center;
+}
+
+@media (max-width: 950px) {
   .user-management-layout {
     grid-template-columns: 1fr;
   }
+}
 
-  .permissions-grid {
+@media (max-width: 700px) {
+  .user-management-stats {
     grid-template-columns: 1fr;
+  }
+
+  .user-management-panel {
+    padding: 18px;
+  }
+
+  .user-management-permissions-heading {
+    align-items: flex-start;
+    flex-direction: column;
   }
 }

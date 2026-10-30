@@ -1,315 +1,313 @@
+
 import { useState } from 'react'
-import { rehearsalScenes, performerConflicts } from '../data/rehearsalData'
+import type { ScheduledRehearsal } from '../types/rehearsal'
+import '../styles/Schedule.css'
 
-function SchedulePage() {
-  const [selectedAct, setSelectedAct] = useState(1)
-  const [selectedScene, setSelectedScene] = useState('Scene 1')
+type SchedulePageProps = {
+  rehearsals: ScheduledRehearsal[]
+}
 
-  const [rehearsalDate, setRehearsalDate] = useState('')
-  const [startTime, setStartTime] = useState('')
-  const [endTime, setEndTime] = useState('')
+function SchedulePage({ rehearsals }: SchedulePageProps) {
+  const [search, setSearch] = useState('')
+  const [selectedAct, setSelectedAct] = useState('all')
+  const [selectedDate, setSelectedDate] = useState('')
 
-  // Get all unique acts
-  const acts = [...new Set(rehearsalScenes.map((scene) => scene.act))]
+  const today = new Date().toLocaleDateString('en-CA')
 
-  // Get scenes belonging to selected act
-  const scenesForSelectedAct = rehearsalScenes.filter(
-    (scene) => scene.act === selectedAct
+  const sortedRehearsals = [...rehearsals].sort((a, b) =>
+    `${a.date}T${a.startTime}`.localeCompare(
+      `${b.date}T${b.startTime}`
+    )
   )
 
-  // Get selected scene
-  const currentScene = scenesForSelectedAct.find(
-    (scene) => scene.scene === selectedScene
+  const filteredRehearsals = sortedRehearsals.filter(rehearsal => {
+    const query = search.trim().toLowerCase()
+
+    const matchesSearch =
+      !query ||
+      `Act ${rehearsal.act} ${rehearsal.scene}`
+        .toLowerCase()
+        .includes(query) ||
+      rehearsal.cast.some(member =>
+        `${member.character} ${member.performer}`
+          .toLowerCase()
+          .includes(query)
+      )
+
+    const matchesAct =
+      selectedAct === 'all' ||
+      rehearsal.act.toString() === selectedAct
+
+    const matchesDate =
+      !selectedDate || rehearsal.date === selectedDate
+
+    return matchesSearch && matchesAct && matchesDate
+  })
+
+  const upcomingRehearsals = rehearsals.filter(
+    rehearsal => rehearsal.date >= today
   )
 
-  // Make sure end time is after start time
-  const hasValidTime =
-    startTime === '' ||
-    endTime === '' ||
-    startTime < endTime
+  const uniquePerformers = new Set(
+    rehearsals.flatMap(rehearsal =>
+      rehearsal.cast.map(member => member.performer)
+    )
+  )
 
-  // Check if a performer has a conflict for a specific time
-  const hasConflictAtTime = (
-    performer: string,
-    date: string,
-    checkStartTime: string,
-    checkEndTime: string
-  ) => {
-    return performerConflicts.some((conflict) => {
-      const samePerformer = conflict.performer === performer
-      const sameDate = conflict.date === date
+  const acts = [...new Set(rehearsals.map(r => r.act))]
+    .sort((a, b) => a - b)
 
-      const timeOverlap =
-        checkStartTime < conflict.endTime &&
-        checkEndTime > conflict.startTime
-
-      return samePerformer && sameDate && timeOverlap
-    })
-  }
-
-  // Check the manually selected rehearsal time
-  const hasConflict = (performer: string) => {
-    return hasConflictAtTime(
-      performer,
-      rehearsalDate,
-      startTime,
-      endTime
+  function formatDate(date: string) {
+    return new Date(`${date}T12:00:00`).toLocaleDateString(
+      'en-US',
+      {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric'
+      }
     )
   }
 
-  // Count conflicts for the manually selected time
-  const conflictCount = currentScene
-    ? currentScene.cast.filter((castMember) =>
-        hasConflict(castMember.performer)
-      ).length
-    : 0
+  function formatTime(time: string) {
+    const [hours, minutes] = time.split(':').map(Number)
 
-  // Possible one-hour rehearsal slots
-  const possibleTimeSlots = [
-    {
-      startTime: '17:00',
-      endTime: '18:00',
-      label: '5:00 PM - 6:00 PM'
-    },
-    {
-      startTime: '18:00',
-      endTime: '19:00',
-      label: '6:00 PM - 7:00 PM'
-    },
-    {
-      startTime: '19:00',
-      endTime: '20:00',
-      label: '7:00 PM - 8:00 PM'
-    },
-    {
-      startTime: '20:00',
-      endTime: '21:00',
-      label: '8:00 PM - 9:00 PM'
-    },
-    {
-      startTime: '21:00',
-      endTime: '22:00',
-      label: '9:00 PM - 10:00 PM'
-    }
-  ]
+    return new Date(
+      2000,
+      0,
+      1,
+      hours,
+      minutes
+    ).toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit'
+    })
+  }
 
-  // Check every possible time slot
-  const timeSlotResults = possibleTimeSlots.map((timeSlot) => {
-    const conflicts = currentScene
-      ? currentScene.cast.filter((castMember) =>
-          hasConflictAtTime(
-            castMember.performer,
-            rehearsalDate,
-            timeSlot.startTime,
-            timeSlot.endTime
-          )
-        ).length
-      : 0
-
-    return {
-      ...timeSlot,
-      conflicts
-    }
-  })
-
-  // Automatically fill the selected start/end time
-  const selectTimeSlot = (slotStart: string, slotEnd: string) => {
-    setStartTime(slotStart)
-    setEndTime(slotEnd)
+  function clearFilters() {
+    setSearch('')
+    setSelectedAct('all')
+    setSelectedDate('')
   }
 
   return (
-    <div>
-      <h1>Rehearsal Scheduler</h1>
-
-      <p>
-        Select an act, scene, date, and time to check performer availability.
-      </p>
-
-      <div>
-        <label>Act </label>
-
-        <select
-          value={selectedAct}
-          onChange={(event) => {
-            setSelectedAct(Number(event.target.value))
-            setSelectedScene('Scene 1')
-          }}
-        >
-          {acts.map((act) => (
-            <option key={act} value={act}>
-              Act {act}
-            </option>
-          ))}
-        </select>
+    <div className="schedule-page">
+      <div className="page-header">
+        <div>
+          <h1>Rehearsal Schedule</h1>
+          <p>
+            View upcoming rehearsals, scheduled scenes,
+            and required cast members.
+          </p>
+        </div>
       </div>
 
-      <div>
-        <label>Scene </label>
+      <div className="schedule-stats">
+        <div className="schedule-stat-card">
+          <span className="schedule-stat-label">
+            Total Rehearsals
+          </span>
+          <strong>{rehearsals.length}</strong>
+          <span className="schedule-stat-detail">
+            All scheduled rehearsals
+          </span>
+        </div>
 
-        <select
-          value={selectedScene}
-          onChange={(event) =>
-            setSelectedScene(event.target.value)
-          }
-        >
-          {scenesForSelectedAct.map((scene) => (
-            <option
-              key={scene.id}
-              value={scene.scene}
-            >
-              {scene.scene}
-            </option>
-          ))}
-        </select>
+        <div className="schedule-stat-card">
+          <span className="schedule-stat-label">
+            Upcoming Rehearsals
+          </span>
+          <strong>{upcomingRehearsals.length}</strong>
+          <span className="schedule-stat-detail">
+            Today and future dates
+          </span>
+        </div>
+
+        <div className="schedule-stat-card">
+          <span className="schedule-stat-label">
+            Cast Members
+          </span>
+          <strong>{uniquePerformers.size}</strong>
+          <span className="schedule-stat-detail">
+            Unique scheduled performers
+          </span>
+        </div>
       </div>
 
-      <div>
-        <label>Date </label>
-
-        <input
-          type="date"
-          value={rehearsalDate}
-          onChange={(event) =>
-            setRehearsalDate(event.target.value)
-          }
-        />
-      </div>
-
-      <div>
-        <label>Start Time </label>
-
-        <input
-          type="time"
-          value={startTime}
-          onChange={(event) =>
-            setStartTime(event.target.value)
-          }
-        />
-      </div>
-
-      <div>
-        <label>End Time </label>
-
-        <input
-          type="time"
-          value={endTime}
-          onChange={(event) =>
-            setEndTime(event.target.value)
-          }
-        />
-
-        {!hasValidTime && (
-          <p>End time must be after start time.</p>
-        )}
-      </div>
-
-      {rehearsalDate &&
-        startTime &&
-        endTime &&
-        hasValidTime &&
-        currentScene && (
+      <div className="schedule-panel">
+        <div className="schedule-section-heading">
           <div>
-            <h2>Rehearsal Availability</h2>
+            <h2>Scheduled Rehearsals</h2>
+            <p>
+              Search or filter the rehearsal schedule.
+            </p>
+          </div>
 
-            {conflictCount === 0 ? (
-              <p>
-                <strong>
-                  All required performers are available.
-                </strong>
-              </p>
-            ) : (
-              <p>
-                <strong>
-                  {conflictCount} of{' '}
-                  {currentScene.cast.length} performers
-                  have a conflict.
-                </strong>
-              </p>
-            )}
+          <span className="schedule-result-count">
+            {filteredRehearsals.length} result(s)
+          </span>
+        </div>
+
+        <div className="schedule-filters">
+          <div className="schedule-filter-search">
+            <label htmlFor="schedule-search">
+              Search
+            </label>
+            <input
+              id="schedule-search"
+              type="search"
+              placeholder="Search scenes or performers..."
+              value={search}
+              onChange={event => setSearch(event.target.value)}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="schedule-act">
+              Act
+            </label>
+            <select
+              id="schedule-act"
+              value={selectedAct}
+              onChange={event => setSelectedAct(event.target.value)}
+            >
+              <option value="all">All Acts</option>
+
+              {acts.map(act => (
+                <option key={act} value={act}>
+                  Act {act}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="schedule-date">
+              Date
+            </label>
+            <input
+              id="schedule-date"
+              type="date"
+              value={selectedDate}
+              onChange={event => setSelectedDate(event.target.value)}
+            />
+          </div>
+
+          <button
+            type="button"
+            className="schedule-clear-button"
+            onClick={clearFilters}
+          >
+            Clear Filters
+          </button>
+        </div>
+
+        {filteredRehearsals.length === 0 ? (
+          <div className="schedule-empty-state">
+            <h3>No rehearsals found</h3>
+            <p>
+              {rehearsals.length === 0
+                ? 'No rehearsals have been scheduled yet.'
+                : 'Try changing your search or filters.'}
+            </p>
+          </div>
+        ) : (
+          <div className="schedule-rehearsal-list">
+            {filteredRehearsals.map(rehearsal => {
+              const isPast = rehearsal.date < today
+
+              return (
+                <article
+                  className="schedule-rehearsal-card"
+                  key={rehearsal.id}
+                >
+                  <div className="schedule-card-top">
+                    <div>
+                      <span className="schedule-act-label">
+                        ACT {rehearsal.act}
+                      </span>
+
+                      <h3>{rehearsal.scene}</h3>
+                    </div>
+
+                    <span
+                      className={
+                        isPast
+                          ? 'schedule-status schedule-status-past'
+                          : 'schedule-status schedule-status-upcoming'
+                      }
+                    >
+                      {isPast ? 'Past' : 'Scheduled'}
+                    </span>
+                  </div>
+
+                  <div className="schedule-card-details">
+                    <div className="schedule-detail">
+                      <span className="schedule-detail-label">
+                        Date
+                      </span>
+                      <strong>
+                        {formatDate(rehearsal.date)}
+                      </strong>
+                    </div>
+
+                    <div className="schedule-detail">
+                      <span className="schedule-detail-label">
+                        Time
+                      </span>
+                      <strong>
+                        {formatTime(rehearsal.startTime)}
+                        {' – '}
+                        {formatTime(rehearsal.endTime)}
+                      </strong>
+                    </div>
+
+                    <div className="schedule-detail">
+                      <span className="schedule-detail-label">
+                        Required Performers
+                      </span>
+                      <strong>
+                        {new Set(
+                          rehearsal.cast.map(member => member.performer)
+                        ).size}
+                      </strong>
+                    </div>
+                  </div>
+
+                  <div className="schedule-cast-section">
+                    <h4>Required Cast</h4>
+
+                    {rehearsal.cast.length === 0 ? (
+                      <p>No performers assigned.</p>
+                    ) : (
+                      <div className="schedule-cast-list">
+                        {rehearsal.cast.map(member => (
+                          <div
+                            className="schedule-cast-member"
+                            key={`${member.character}-${member.performer}`}
+                          >
+                            <span className="schedule-cast-avatar">
+                              {member.performer
+                                .trim()
+                                .charAt(0)
+                                .toUpperCase()}
+                            </span>
+
+                            <div>
+                              <strong>{member.performer}</strong>
+                              <span>{member.character}</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </article>
+              )
+            })}
           </div>
         )}
-
-      <h2>Required Cast</h2>
-
-      {currentScene ? (
-        <ul>
-          {currentScene.cast.map((castMember) => {
-            const conflict = hasConflict(
-              castMember.performer
-            )
-
-            return (
-              <li key={castMember.character}>
-                {castMember.character} —{' '}
-                {castMember.performer}
-                {' — '}
-
-                {rehearsalDate &&
-                startTime &&
-                endTime &&
-                hasValidTime ? (
-                  conflict ? (
-                    <strong>Conflict</strong>
-                  ) : (
-                    <strong>Available</strong>
-                  )
-                ) : (
-                  <span>
-                    Select a valid date and time
-                  </span>
-                )}
-              </li>
-            )
-          })}
-        </ul>
-      ) : (
-        <p>No scene selected.</p>
-      )}
-
-      <hr />
-
-      <h2>Suggested Rehearsal Times</h2>
-
-      {!rehearsalDate ? (
-        <p>
-          Select a date to view suggested rehearsal times.
-        </p>
-      ) : (
-        <div>
-          {timeSlotResults.map((timeSlot) => (
-            <div key={timeSlot.startTime}>
-              <strong>{timeSlot.label}</strong>
-
-              {' — '}
-
-              {timeSlot.conflicts === 0 ? (
-                <span>Available</span>
-              ) : (
-                <span>
-                  {timeSlot.conflicts}{' '}
-                  {timeSlot.conflicts === 1
-                    ? 'conflict'
-                    : 'conflicts'}
-                </span>
-              )}
-
-              {' '}
-
-              <button
-                onClick={() =>
-                  selectTimeSlot(
-                    timeSlot.startTime,
-                    timeSlot.endTime
-                  )
-                }
-              >
-                Select
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+      </div>
     </div>
   )
 }
