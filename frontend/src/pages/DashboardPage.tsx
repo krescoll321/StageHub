@@ -1,4 +1,5 @@
 import { rehearsalScenes, performerConflicts } from '../data/rehearsalData'
+import '../styles/Dashboard.css'
 
 function DashboardPage() {
   const castMembers = rehearsalScenes.flatMap(
