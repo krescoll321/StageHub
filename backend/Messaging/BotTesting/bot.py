@@ -1,0 +1,120 @@
+from datetime import datetime
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, filters, ContextTypes
+
+load_dotenv("backend/Messaging/BotTesting/.env")
+
+
+'''
+    Command handler functions for the Telegram bot
+'''
+async def start_command(update, context):
+    print(update)
+    await update.message.reply_text("Hello from Python!")
+
+    #Logs the user information in the DBs
+    user = update.effective_user
+    print(f"User {user.username} (ID: {user.id}, First Name: {user.first_name}, Last Name: {user.last_name}) started the bot.")
+
+async def help_command(update, context):
+    await update.message.reply_text("This is a help message. Use /start to start the bot.")
+
+async def nextRehearsal(update, context):
+    # Placeholder for the actual rehearsal information retrieval
+    rehearsal_info = "Your next rehearsal is on Friday at 6 PM."
+    await update.message.reply_text(rehearsal_info)
+
+
+'''
+    Functions to send messages via Telegram
+'''
+#Sends a message to a Telegram user by username.
+async def send_telegram_message_with_username(username, message_text):
+    chat_id = await get_telegram_chat_id(username)
+    if chat_id:
+        await send_telegram_message_with_chat_id(chat_id, message_text)
+    else:
+        print(f"  -> Cannot send message. Chat ID for username {username} not found.")
+
+#Sends a message to a Telegram chat by chat ID.
+async def send_telegram_message_with_chat_id(chat_id, message_text):
+    token = os.environ["TELEGRAM_TOKEN"]
+    app = ApplicationBuilder().token(token).build()
+    
+    try:
+        await app.bot.send_message(chat_id=chat_id, text=message_text)
+        print(f"  -> Telegram message sent successfully to chat ID {chat_id}!")
+        
+    except Exception as e:
+        print(f"  -> Failed to send Telegram message to chat ID {chat_id}: {e}")
+
+# Retrieves the chat ID for a given Telegram username.
+async def get_telegram_chat_id(username):
+    token = os.environ["TELEGRAM_TOKEN"]
+    app = ApplicationBuilder().token(token).build()
+    
+    try:
+        updates = await app.bot.get_updates()
+        for update in updates:
+            if update.message and update.message.from_user.username == username:
+                return update.message.chat_id
+        print(f"  -> No chat ID found for username {username}.")
+        return None
+        
+    except Exception as e:
+        print(f"  -> Failed to retrieve chat ID for username {username}: {e}")
+        return None
+
+# Handles incoming messages from users and responds
+# Needs to be improved to handle different types of messages...?
+async def handle_message(update, context):
+    print(update)
+    user = update.effective_user
+    print(f"User {user.username} (ID: {user.id}, First Name: {user.first_name}, Last Name: {user.last_name}) sent a message: {update.message.text}")
+
+    # Response to the user
+    message_text = f"Hello {user.first_name}! You said: {update.message.text}"
+    await update.message.reply_text(message_text)
+
+#Sends a message to a list of people via Telegram who are late for rehearsal.
+async def send_late_rehearsal_notifications(rehearsal):
+    #Sends a message to a list of Telegram users by their usernames.
+    usernames = ["user1", "user2", "user3"]  # Replace with call to get the actual usernames of users who are late for rehearsal
+    message_text = "You are late for rehearsal! Please inform the director immediately."
+
+    for username in usernames:
+        await send_telegram_message_with_username(username, message_text)
+
+#Checks the time and send notifications if users are late for rehearsal.
+async def check_late_rehearsal_notifications(rehearsal):
+    current_time = datetime.now().time()
+    rehearsal_start_time = datetime.strptime("18:00", "%H:%M").time()  # Replace with actual rehearsal data
+
+    if current_time > rehearsal_start_time:
+        await send_late_rehearsal_notifications(rehearsal)
+
+
+
+
+
+
+'''
+    Main function to run the Telegram bot
+'''
+def main():
+    token = os.environ["TELEGRAM_TOKEN"]
+    print("Telegram token loaded:", bool(token))
+
+    app = ApplicationBuilder().token(token).build()
+    app.add_handler(CommandHandler("start", start_command))
+    app.add_handler(CommandHandler("help", help_command))
+    app.add_handler(CommandHandler("rehearsal", nextRehearsal))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    app.run_polling()
+
+
+if __name__ == "__main__":
+    main()

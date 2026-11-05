@@ -28,6 +28,5 @@ def send_email_notification(target_email, message_text):
     except Exception as e:
         print(f"  -> Failed to send email to {target_email}: {e}")
 
-# Example usage in your main loop:
-target_user = "collin.m.kress@gmail.com" #row_data[email_column_index] 
+target_user = "krescoll@isu.edu"
 send_email_notification(target_user, "You are late for rehearsal! Please inform the director immediately.")
