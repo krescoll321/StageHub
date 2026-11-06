@@ -6,6 +6,9 @@ import random
 from google.oauth2.service_account import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
+from dotenv import load_dotenv
+
+load_dotenv()  # backend/.env
 
 TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID")
 TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN")
@@ -14,7 +17,7 @@ VERIFIED_NUMBER = os.getenv("VERIFIED_NUMBER")
 
 
 # --- CONFIGURATION ---
-SERVICE_ACCOUNT_FILE = r"C:\Users\colli\Desktop\CS Capstone Project\StageHub\stage-hub-509312-212a42c1e7f6.json"
+SERVICE_ACCOUNT_FILE = os.environ["GOOGLE_SERVICE_ACCOUNT_FILE"]  # path to the key, kept out of git
 SCOPES = [
     'https://www.googleapis.com/auth/spreadsheets', 
     'https://www.googleapis.com/auth/drive',
