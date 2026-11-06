@@ -1,7 +1,15 @@
-import { rehearsalScenes, performerConflicts } from '../data/rehearsalData'
+import type { PerformerConflict, RehearsalScene } from '../data/rehearsalData'
 import '../styles/Dashboard.css'
 
-function DashboardPage() {
+type DashboardPageProps = {
+  rehearsalScenes: RehearsalScene[]
+  performerConflicts: PerformerConflict[]
+}
+
+function DashboardPage({
+  rehearsalScenes,
+  performerConflicts
+}: DashboardPageProps) {
   const castMembers = rehearsalScenes.flatMap(
     (scene) => scene.cast
   )

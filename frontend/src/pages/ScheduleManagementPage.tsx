@@ -1,8 +1,8 @@
 
 import { useState } from 'react'
-import {
-  rehearsalScenes,
-  performerConflicts
+import type {
+  PerformerConflict,
+  RehearsalScene
 } from '../data/rehearsalData'
 import type { ScheduledRehearsal } from '../types/rehearsal'
 import type { RosterMember } from '../types/roster'
@@ -11,9 +11,12 @@ import '../styles/ScheduleManagement.css'
 type ScheduleManagementProps = {
   rehearsals: ScheduledRehearsal[]
   roster: RosterMember[]
-  onAddRehearsal: (rehearsal: ScheduledRehearsal) => void
-  onUpdateRehearsal: (rehearsal: ScheduledRehearsal) => void
-  onDeleteRehearsal: (id: string) => void
+  rehearsalScenes: RehearsalScene[]
+  performerConflicts: PerformerConflict[]
+  // each resolves to false when the server refused the change
+  onAddRehearsal: (rehearsal: ScheduledRehearsal) => Promise<boolean>
+  onUpdateRehearsal: (rehearsal: ScheduledRehearsal) => Promise<boolean>
+  onDeleteRehearsal: (id: string) => Promise<boolean>
 }
 
 const timeSlots = [
@@ -46,6 +49,8 @@ function formatDate(date: string) {
 function ScheduleManagementPage({
   rehearsals,
   roster,
+  rehearsalScenes,
+  performerConflicts,
   onAddRehearsal,
   onUpdateRehearsal,
   onDeleteRehearsal
@@ -184,7 +189,7 @@ function ScheduleManagementPage({
     })
   }
 
-  function saveRehearsal() {
+  async function saveRehearsal() {
     if (!currentScene || !completeForm) {
       alert('Please select a valid scene, date, and time.')
       return
@@ -212,17 +217,17 @@ function ScheduleManagementPage({
     }
 
     if (editingId) {
-      onUpdateRehearsal(rehearsal)
+      if (!(await onUpdateRehearsal(rehearsal))) return
       alert('Rehearsal updated successfully!')
     } else {
-      onAddRehearsal(rehearsal)
+      if (!(await onAddRehearsal(rehearsal))) return
       alert('Rehearsal scheduled successfully!')
     }
 
     resetForm()
   }
 
-  function deleteRehearsal(
+  async function deleteRehearsal(
     rehearsal: ScheduledRehearsal
   ) {
     const confirmed = window.confirm(
@@ -233,7 +238,9 @@ function ScheduleManagementPage({
       return
     }
 
-    onDeleteRehearsal(rehearsal.id)
+    if (!(await onDeleteRehearsal(rehearsal.id))) {
+      return
+    }
 
     if (editingId === rehearsal.id) {
       resetForm()
