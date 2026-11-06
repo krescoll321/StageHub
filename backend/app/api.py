@@ -354,7 +354,12 @@ async def put_roster(body: list[RosterMember], ctx: Ctx = Depends(require("roste
         .join(User, User.id == ProductionMember.user_id)
         .where(ProductionMember.production_id == pid)
     )
-    members = {name.lower(): member_id for member_id, name in member_rows}
+    # members can share a name, so keep every id per name and each member's own name
+    names: dict[uuid.UUID, str] = {}
+    by_name: dict[str, list[uuid.UUID]] = defaultdict(list)
+    for member_id, name in member_rows:
+        names[member_id] = name.lower()
+        by_name[name.lower()].append(member_id)
     scene_rows = await s.execute(
         select(Scene.id, Scene.scene_label).where(Scene.production_id == pid)
     )
@@ -382,9 +387,20 @@ async def put_roster(body: list[RosterMember], ctx: Ctx = Depends(require("roste
     pairs: set[tuple[uuid.UUID, uuid.UUID]] = set()
     character_scenes: dict[uuid.UUID, set[uuid.UUID]] = {}
     for r in body:
-        member_id = members.get(r.performer.lower())
-        if member_id is None:
-            raise HTTPException(422, f"'{r.performer}' is not a member of this production.")
+        casting = existing.get(r.id)
+        wanted = r.performer.lower()
+        if casting is not None and names.get(casting.member_id) == wanted:
+            # name unchanged: keep this person even if another member has the same name
+            member_id = casting.member_id
+        else:
+            matches = by_name.get(wanted, [])
+            if not matches:
+                raise HTTPException(422, f"'{r.performer}' is not a member of this production.")
+            if len(matches) > 1:
+                raise HTTPException(
+                    422, f"More than one member is named '{r.performer}'. Rename one of them first."
+                )
+            member_id = matches[0]
         unknown = [label for label in r.sceneIds if label not in scenes]
         if unknown:
             raise HTTPException(422, f"Unknown scene '{unknown[0]}'.")
@@ -396,7 +412,6 @@ async def put_roster(body: list[RosterMember], ctx: Ctx = Depends(require("roste
         if (member_id, character.id) in pairs:
             raise HTTPException(422, f"{r.performer} is listed twice as {r.character}.")
         pairs.add((member_id, character.id))
-        casting = existing.get(r.id)
         if casting is None:
             s.add(Casting(id=uuid.uuid4(), member_id=member_id, character_id=character.id))
         else:

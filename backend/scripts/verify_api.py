@@ -10,10 +10,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 
 from app.api import ALL_PERMISSIONS, app
-from app.db.models import ProductionMember, User
+from app.db.models import Casting, Character, ProductionMember, User
 from app.db.session import session_scope
 
 PASSWORD = "demo123"
@@ -67,6 +67,52 @@ def stored(email):
             .where(User.email == email)
         ).scalar_one()
         return member.role, member.permissions
+
+
+def player_of(character):
+    """Email of the account currently cast as `character`."""
+    with session_scope() as session:
+        return session.scalar(
+            select(User.email)
+            .join(ProductionMember, ProductionMember.user_id == User.id)
+            .join(Casting, Casting.member_id == ProductionMember.id)
+            .join(Character, Character.id == Casting.character_id)
+            .where(Character.name == character)
+        )
+
+
+def add_same_name_member(name):
+    """A second account with an existing member's name. Returns (user id, member id)."""
+    with session_scope() as session:
+        production_id = session.scalar(select(ProductionMember.production_id).limit(1))
+        user = User(
+            id=uuid.uuid4(),
+            email=f"{uuid.uuid4().hex[:8]}@example.com",
+            hashed_password="x",
+            is_active=True,
+            is_verified=True,
+            full_name=name,
+        )
+        session.add(user)
+        session.flush()
+        member = ProductionMember(
+            id=uuid.uuid4(), user_id=user.id, production_id=production_id, role="cast"
+        )
+        session.add(member)
+        return user.id, member.id
+
+
+def remove_same_name_member(user_id, member_id, name):
+    """Hand anything the extra account was given back to the real one, then delete it."""
+    with session_scope() as session:
+        original = session.scalar(
+            select(ProductionMember.id)
+            .join(User, User.id == ProductionMember.user_id)
+            .where(User.full_name == name, ProductionMember.id != member_id)
+        )
+        session.execute(update(Casting).where(Casting.member_id == member_id).values(member_id=original))
+        session.execute(delete(ProductionMember).where(ProductionMember.id == member_id))
+        session.execute(delete(User).where(User.id == user_id))
 
 
 async def run_checks(anon, admin, manager, performer):
@@ -158,6 +204,25 @@ async def run_checks(anon, admin, manager, performer):
     finally:
         r = await admin.put("/api/roster", json=original)
     check("roster restored", r.status_code == 200 and r.json() == original)
+
+    # two members with the same name: saving must never move a casting to the wrong one
+    evan_before = player_of("Evan Hansen")
+    twin_user, twin_member = add_same_name_member("Test Performer 1")
+    try:
+        r = await admin.put("/api/roster", json=original)
+        check("unchanged save with a same-name member succeeds", r.status_code == 200)
+        check("unchanged save keeps the original player", player_of("Evan Hansen") == evan_before)
+
+        to_twin = [{**m, "performer": "Test Performer 1"} if m["character"] == "Heidi Hansen" else m for m in original]
+        r = await admin.put("/api/roster", json=to_twin)
+        check(
+            "an ambiguous name is rejected and names the clash",
+            r.status_code == 422 and "More than one" in r.json()["detail"] and "Test Performer 1" in r.json()["detail"],
+        )
+    finally:
+        remove_same_name_member(twin_user, twin_member, "Test Performer 1")
+        r = await admin.put("/api/roster", json=original)
+    check("same-name test undone", r.status_code == 200 and r.json() == original and player_of("Evan Hansen") == evan_before)
 
     # users and permissions
     check("performer cannot list users", (await performer.get("/api/users")).status_code == 403)
