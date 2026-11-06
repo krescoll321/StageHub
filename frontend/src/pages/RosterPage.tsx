@@ -1,17 +1,20 @@
 
 import { useState } from 'react'
-import { rehearsalScenes } from '../data/rehearsalData'
+import type { RehearsalScene } from '../data/rehearsalData'
 import type { RosterMember } from '../types/roster'
 import '../styles/Roster.css'
 
 type RosterPageProps = {
   roster: RosterMember[]
-  onRosterChange: (roster: RosterMember[]) => void
+  rehearsalScenes: RehearsalScene[]
+  // resolves to false when the server refused the change
+  onRosterChange: (roster: RosterMember[]) => Promise<boolean>
   canEdit: boolean
 }
 
 function RosterPage({
   roster,
+  rehearsalScenes,
   onRosterChange,
   canEdit
 }: RosterPageProps) {
@@ -55,7 +58,7 @@ function RosterPage({
     )
   }
 
-  function saveMember() {
+  async function saveMember() {
     if (!canEdit) return
 
     const cleanPerformer = performer.trim()
@@ -89,20 +92,20 @@ function RosterPage({
       sceneIds
     }
 
-    if (editingId) {
-      onRosterChange(
-        roster.map(member =>
-          member.id === editingId ? updatedMember : member
-        )
-      )
-    } else {
-      onRosterChange([...roster, updatedMember])
-    }
+    const saved = await onRosterChange(
+      editingId
+        ? roster.map(member =>
+            member.id === editingId ? updatedMember : member
+          )
+        : [...roster, updatedMember]
+    )
 
-    resetForm()
+    if (saved) {
+      resetForm()
+    }
   }
 
-  function deleteMember(member: RosterMember) {
+  async function deleteMember(member: RosterMember) {
     if (!canEdit) return
 
     const confirmed = window.confirm(
@@ -111,11 +114,11 @@ function RosterPage({
 
     if (!confirmed) return
 
-    onRosterChange(
+    const removed = await onRosterChange(
       roster.filter(item => item.id !== member.id)
     )
 
-    if (editingId === member.id) {
+    if (removed && editingId === member.id) {
       resetForm()
     }
   }

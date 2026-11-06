@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import '../styles/Attendance.css'
-import { rehearsalScenes } from '../data/rehearsalData'
+import type { RehearsalScene } from '../data/rehearsalData'
 
 type AttendanceStatus =
   | 'Present'
@@ -8,7 +8,11 @@ type AttendanceStatus =
   | 'Absent'
   | 'Not Marked'
 
-function AttendancePage() {
+type AttendancePageProps = {
+  rehearsalScenes: RehearsalScene[]
+}
+
+function AttendancePage({ rehearsalScenes }: AttendancePageProps) {
   const castMembers = rehearsalScenes.flatMap(
     (scene) => scene.cast
   )

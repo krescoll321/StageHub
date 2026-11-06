@@ -1,5 +1,5 @@
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Sidebar from './components/Sidebar'
 import DashboardPage from './pages/DashboardPage'
 import SchedulePage from './pages/SchedulePage'
@@ -9,39 +9,15 @@ import AttendancePage from './pages/AttendancePage'
 import ReportsPage from './pages/ReportsPage'
 import LoginPage from './pages/LoginPage'
 import UserManagementPage from './pages/UserManagementPage'
-import {
-  rolePermissions,
-  type Permission,
-  type StageHubUser
-} from './types/permissions'
+import { api, login } from './api'
+import type { Permission, StageHubUser } from './types/permissions'
 import type { ScheduledRehearsal } from './types/rehearsal'
-import { initialRoster } from './data/rosterData'
 import type { RosterMember } from './types/roster'
+import type {
+  PerformerConflict,
+  RehearsalScene
+} from './data/rehearsalData'
 import './App.css'
-
-const initialUsers: StageHubUser[] = [
-  {
-    id: '1',
-    name: 'Demo Administrator',
-    email: 'admin@stagehub.com',
-    role: 'Administrator',
-    permissions: [...rolePermissions.Administrator]
-  },
-  {
-    id: '2',
-    name: 'Test Performer',
-    email: 'performer@stagehub.com',
-    role: 'Performer',
-    permissions: [...rolePermissions.Performer]
-  },
-  {
-    id: '3',
-    name: 'Test Stage Manager',
-    email: 'manager@stagehub.com',
-    role: 'Stage Manager',
-    permissions: [...rolePermissions['Stage Manager']]
-  }
-]
 
 const pagePermissions: Record<string, Permission> = {
   Dashboard: 'dashboard.view',
@@ -53,180 +29,143 @@ const pagePermissions: Record<string, Permission> = {
   'User Management': 'users.manage'
 }
 
-function loadUsers(): StageHubUser[] {
-  try {
-    const saved = localStorage.getItem('stagehub-demo-users')
-
-    if (saved) {
-      const parsed: unknown = JSON.parse(saved)
-
-      if (
-        Array.isArray(parsed) &&
-        parsed.length === initialUsers.length &&
-        parsed.every(
-          user =>
-            user &&
-            typeof user.id === 'string' &&
-            typeof user.email === 'string' &&
-            Array.isArray(user.permissions)
-        )
-      ) {
-        return parsed as StageHubUser[]
-      }
-    }
-  } catch {
-    console.warn('Could not load saved demo users.')
-  }
-
-  return initialUsers
+type Session = {
+  user: StageHubUser
+  scenes: RehearsalScene[]
+  conflicts: PerformerConflict[]
+  roster: RosterMember[]
+  rehearsals: ScheduledRehearsal[]
+  users: StageHubUser[]
 }
 
-function loadRehearsals(): ScheduledRehearsal[] {
-  try {
-    const saved = localStorage.getItem('stagehub-rehearsals')
+// Everything the signed-in user may see, straight from the database.
+async function loadSession(): Promise<Session> {
+  const user = await api<StageHubUser>('/me')
+  const can = (permission: Permission) =>
+    user.permissions.includes(permission)
 
-    if (saved) {
-      const parsed: unknown = JSON.parse(saved)
+  const [scenes, conflicts, roster, rehearsals, users] =
+    await Promise.all([
+      api<RehearsalScene[]>('/scenes'),
+      api<PerformerConflict[]>('/conflicts'),
+      can('roster.view') ? api<RosterMember[]>('/roster') : [],
+      can('schedule.view')
+        ? api<ScheduledRehearsal[]>('/rehearsals')
+        : [],
+      can('users.manage') ? api<StageHubUser[]>('/users') : []
+    ])
 
-      if (Array.isArray(parsed)) {
-        return parsed as ScheduledRehearsal[]
-      }
-    }
-  } catch {
-    console.warn('Could not load saved rehearsals.')
-  }
-
-  return []
+  return { user, scenes, conflicts, roster, rehearsals, users }
 }
 
-function loadRoster(): RosterMember[] {
-  try {
-    const save = localStorage.getItem('stagehub-roster')
-
-    if (save) {
-      const parsed: unknown = JSON.parse(save)
-
-      if (Array.isArray(parsed)) {
-        return parsed as RosterMember[]
-      }
-    }
-  } catch {
-    console.warn('Could not load saved roster.')
-  }
-  return initialRoster
+function showError(error: unknown) {
+  alert(error instanceof Error ? error.message : 'Something went wrong.')
 }
 
 function App() {
-  const [users, setUsers] = useState<StageHubUser[]>(loadUsers)
-  const [currentUserId, setCurrentUserId] = useState<string | null>(null)
+  const [session, setSession] = useState<Session | null>(null)
+  const [checking, setChecking] = useState(true)
   const [currentPage, setCurrentPage] = useState('Dashboard')
-  const [roster, setRoster] = useState<RosterMember[]>(loadRoster)
 
-  const [rehearsals, setRehearsals] = useState<ScheduledRehearsal[]>(
-    loadRehearsals
-  )
+  useEffect(() => {
+    // pick up the login cookie from an earlier visit
+    loadSession()
+      .then(setSession, () => {})
+      .finally(() => setChecking(false))
+  }, [])
 
-  const currentUser = users.find(user => user.id === currentUserId)
-
-  function updateRoster(updateRoster: RosterMember[]) {
-    setRoster(updateRoster)
-    localStorage.setItem(
-      'stagehub-roster',
-      JSON.stringify(updateRoster)
-    )
+  // Saves a change, then reloads everything so the screen matches the database.
+  // Resolves to false (after alerting) when the server refused.
+  async function save(change: () => Promise<unknown>) {
+    try {
+      await change()
+      setSession(await loadSession())
+      return true
+    } catch (error) {
+      showError(error)
+      return false
+    }
   }
 
-  function updateUsers(updatedUsers: StageHubUser[]) {
-    setUsers(updatedUsers)
-
-    localStorage.setItem(
-      'stagehub-demo-users',
-      JSON.stringify(updatedUsers)
-    )
+  function updateRoster(roster: RosterMember[]) {
+    return save(() => api('/roster', 'PUT', roster))
   }
 
   function addRehearsal(rehearsal: ScheduledRehearsal) {
-    const updated = [...rehearsals, rehearsal]
-
-    setRehearsals(updated)
-
-    localStorage.setItem(
-      'stagehub-rehearsals',
-      JSON.stringify(updated)
-    )
+    return save(() => api('/rehearsals', 'POST', rehearsal))
   }
 
-  function updateRehearsal(updatedRehearsal: ScheduledRehearsal) {
-    const updated = rehearsals.map(rehearsal =>
-      rehearsal.id === updatedRehearsal.id
-        ? updatedRehearsal
-        : rehearsal
-    )
-
-    setRehearsals(updated)
-
-    localStorage.setItem(
-      'stagehub-rehearsals',
-      JSON.stringify(updated)
+  function updateRehearsal(rehearsal: ScheduledRehearsal) {
+    return save(() =>
+      api(`/rehearsals/${rehearsal.id}`, 'PUT', rehearsal)
     )
   }
 
   function deleteRehearsal(rehearsalId: string) {
-    const updated = rehearsals.filter(
-      rehearsal => rehearsal.id !== rehearsalId
-    )
-
-    setRehearsals(updated)
-
-    localStorage.setItem(
-      'stagehub-rehearsals',
-      JSON.stringify(updated)
-    )
+    return save(() => api(`/rehearsals/${rehearsalId}`, 'DELETE'))
   }
 
-  function handleLogin(email: string, password: string) {
-    const normalizedEmail = email.trim().toLowerCase()
-
-    const accountEmail =
-      normalizedEmail === 'demo@stagehub.com'
-        ? 'admin@stagehub.com'
-        : normalizedEmail
-
-    const user = users.find(
-      account => account.email.toLowerCase() === accountEmail
+  function updateUsers(updatedUsers: StageHubUser[]) {
+    const before = new Map(
+      (session?.users ?? []).map(user => [user.id, JSON.stringify(user)])
     )
 
-    if (user && password === 'demo123') {
-      setCurrentUserId(user.id)
+    return save(async () => {
+      for (const user of updatedUsers) {
+        if (before.get(user.id) !== JSON.stringify(user)) {
+          await api(`/users/${user.id}`, 'PATCH', {
+            role: user.role,
+            permissions: user.permissions
+          })
+        }
+      }
+    })
+  }
+
+  async function handleLogin(email: string, password: string) {
+    try {
+      await login(email.trim(), password)
+
+      const next = await loadSession()
+
+      setSession(next)
 
       const firstAllowedPage =
         Object.keys(pagePermissions).find(page =>
-          user.permissions.includes(pagePermissions[page])
+          next.user.permissions.includes(pagePermissions[page])
         ) ?? 'Dashboard'
 
       setCurrentPage(firstAllowedPage)
-    } else {
-      alert('Invalid demo credentials')
+    } catch (error) {
+      showError(error)
     }
   }
 
-  function handleLogout() {
-    setCurrentUserId(null)
+  async function handleLogout() {
+    // clear the screen even if the server can't be reached
+    await api('/auth/logout', 'POST').catch(() => {})
+    setSession(null)
     setCurrentPage('Dashboard')
   }
 
+  if (checking) {
+    return null
+  }
+
+  if (!session) {
+    return <LoginPage onLogin={handleLogin} />
+  }
+
+  const { user: currentUser, scenes, conflicts, roster, rehearsals, users } =
+    session
+
   function handlePageChange(page: string) {
     if (
-      currentUser &&
       pagePermissions[page] &&
       currentUser.permissions.includes(pagePermissions[page])
     ) {
       setCurrentPage(page)
     }
-  }
-
-  if (!currentUser) {
-    return <LoginPage onLogin={handleLogin} />
   }
 
   const allowedPages = Object.keys(pagePermissions).filter(page =>
@@ -249,25 +188,31 @@ function App() {
 
       <main className="main-content">
         {visiblePage === 'Dashboard' ? (
-          <DashboardPage />
+          <DashboardPage
+            rehearsalScenes={scenes}
+            performerConflicts={conflicts}
+          />
         ) : visiblePage === 'Schedule' ? (
           <SchedulePage rehearsals={rehearsals} />
         ) : visiblePage === 'Schedule Management' ? (
           <ScheduleManagementPage
             rehearsals={rehearsals}
             roster={roster}
+            rehearsalScenes={scenes}
+            performerConflicts={conflicts}
             onAddRehearsal={addRehearsal}
             onUpdateRehearsal={updateRehearsal}
             onDeleteRehearsal={deleteRehearsal}
           />
         ) : visiblePage === 'Roster' ? (
-          <RosterPage 
+          <RosterPage
             roster={roster}
+            rehearsalScenes={scenes}
             onRosterChange={updateRoster}
             canEdit={currentUser.permissions.includes('roster.edit')}
           />
         ) : visiblePage === 'Attendance' ? (
-          <AttendancePage />
+          <AttendancePage rehearsalScenes={scenes} />
         ) : visiblePage === 'Reports' ? (
           <ReportsPage />
         ) : visiblePage === 'User Management' ? (
