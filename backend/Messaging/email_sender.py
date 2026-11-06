@@ -1,12 +1,17 @@
+import os
 import smtplib
 from email.message import EmailMessage
 
+from dotenv import load_dotenv
+
+load_dotenv()  # backend/.env
+
 def send_email_notification(target_email, message_text):
     """Sends an automated email notification using Gmail's SMTP server."""
-    
-    # 1. Enter your credentials here
-    sender_email = "krescoll@isu.edu" # The account you used to make the App Password
-    app_password = "uzsm npaz xnem iqjx" # Paste the 16-letter password here
+
+    # 1. Credentials come from backend/.env
+    sender_email = os.environ["GMAIL_SENDER"] # The account you made the App Password with
+    app_password = os.environ["GMAIL_APP_PASSWORD"] # The 16-letter App Password
     
     # 2. Build the email
     msg = EmailMessage()

@@ -8,6 +8,8 @@ __pycache__/
 
 # Secrets and local config
 .env
+# Google service-account keys
+stage-hub-*.json
 
 # Raw seed data: names, attendance, conflicts. Never commit.
 backend/seed/data/
