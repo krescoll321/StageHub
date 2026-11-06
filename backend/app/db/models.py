@@ -3,6 +3,7 @@ from datetime import date, datetime, time
 
 from fastapi_users_db_sqlalchemy import SQLAlchemyBaseUserTableUUID
 from sqlalchemy import (
+    ARRAY,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -102,6 +103,8 @@ class ProductionMember(TimestampMixin, Base):
         ForeignKey("productions.id", ondelete="CASCADE")
     )
     role: Mapped[str]
+    # NULL means the role's default permissions apply; the frontend's User Management edits this
+    permissions: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
 
 
 class Character(TimestampMixin, Base):

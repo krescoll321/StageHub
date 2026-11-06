@@ -28,6 +28,7 @@ jobs:
 
     env:
       DATABASE_URL: postgresql+psycopg://stagehub:devpass@localhost:5432/stagehub
+      AUTH_SECRET: ci-only-not-a-secret
 
     defaults:
       run:
@@ -47,3 +48,6 @@ jobs:
       - name: exactly one migration head
         run: test "$(alembic heads | grep -c '(head)')" -eq 1
       - run: python scripts/verify_db.py
+      - run: python scripts/seed.py
+      - run: python scripts/verify_api.py
+      - run: python scripts/verify_solver.py

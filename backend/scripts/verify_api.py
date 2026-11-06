@@ -1,0 +1,219 @@
+"""Exercise the HTTP API against the seeded demo production (run seed.py first).
+
+The API commits through its own sessions, so this script puts back whatever it changes.
+"""
+import asyncio
+import sys
+import uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import httpx
+from sqlalchemy import select
+
+from app.api import ALL_PERMISSIONS, app
+from app.db.models import ProductionMember, User
+from app.db.session import session_scope
+
+PASSWORD = "demo123"
+PERFORMER_DEFAULTS = ["dashboard.view", "schedule.view", "roster.view"]
+MANAGER_DEFAULTS = {
+    "dashboard.view",
+    "schedule.view",
+    "schedule.edit",
+    "roster.view",
+    "attendance.view",
+    "attendance.edit",
+    "reports.view",
+    "reports.create",
+}
+
+failures = 0
+
+
+def ok(label):
+    print(f"OK: {label}")
+
+
+def fail(label):
+    global failures
+    failures += 1
+    print(f"FAIL: {label}")
+
+
+def check(label, condition):
+    ok(label) if condition else fail(label)
+
+
+def new_client():
+    # https base so the Secure login cookie is sent back
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test")
+
+
+async def login(email):
+    client = new_client()
+    r = await client.post("/api/auth/login", data={"username": email, "password": PASSWORD})
+    check(f"login as {email}", r.status_code == 204)
+    return client
+
+
+def stored(email):
+    """(role, permissions) as stored on the membership row."""
+    with session_scope() as session:
+        member = session.execute(
+            select(ProductionMember)
+            .join(User, User.id == ProductionMember.user_id)
+            .where(User.email == email)
+        ).scalar_one()
+        return member.role, member.permissions
+
+
+async def run_checks(anon, admin, manager, performer):
+    check("anonymous request is refused", (await anon.get("/api/me")).status_code == 401)
+    bad = new_client()
+    r = await bad.post("/api/auth/login", data={"username": "admin@stagehub.com", "password": "nope"})
+    check("wrong password is refused", r.status_code == 400)
+    await bad.aclose()
+
+    me = (await admin.get("/api/me")).json()
+    check("administrator gets every permission", me["role"] == "Administrator" and me["permissions"] == ALL_PERMISSIONS)
+    me = (await manager.get("/api/me")).json()
+    check("stage manager role and permissions", me["role"] == "Stage Manager" and set(me["permissions"]) == MANAGER_DEFAULTS)
+    me = (await performer.get("/api/me")).json()
+    check("performer role and permissions", me["role"] == "Performer" and me["permissions"] == PERFORMER_DEFAULTS)
+
+    scenes = (await manager.get("/api/scenes")).json()
+    check("three scenes in order", [s["id"] for s in scenes] == ["1.1", "1.2", "2.1"])
+    check(
+        "scene 1.1 cast",
+        scenes[0]["cast"]
+        == [
+            {"character": "Evan Hansen", "performer": "Test Performer 1"},
+            {"character": "Heidi Hansen", "performer": "Test Performer 2"},
+        ],
+    )
+    check("act comes from the label", [s["act"] for s in scenes] == [1, 1, 2])
+    conflicts = (await manager.get("/api/conflicts")).json()
+    check(
+        "conflicts in the frontend's shape",
+        conflicts[0] == {"performer": "Test Performer 1", "date": "2026-10-05", "startTime": "18:00", "endTime": "20:00"}
+        and len(conflicts) == 2,
+    )
+
+    # rehearsals
+    before = (await manager.get("/api/rehearsals")).json()
+    rid = str(uuid.uuid4())
+    body = {"id": rid, "sceneId": "1.1", "date": "2026-12-01", "startTime": "17:00", "endTime": "18:00"}
+    try:
+        check("performer cannot schedule", (await performer.post("/api/rehearsals", json=body)).status_code == 403)
+        check("end before start is rejected", (await manager.post("/api/rehearsals", json={**body, "endTime": "16:00"})).status_code == 422)
+        check("unknown scene is rejected", (await manager.post("/api/rehearsals", json={**body, "sceneId": "9.9"})).status_code == 422)
+
+        r = await manager.post("/api/rehearsals", json=body)
+        made = r.json()
+        check(
+            "rehearsal create",
+            r.status_code == 201
+            and made["id"] == rid
+            and made["act"] == 1
+            and made["scene"] == "Scene 1"
+            and made["startTime"] == "17:00"
+            and len(made["cast"]) == 2,
+        )
+        check("duplicate id is refused", (await manager.post("/api/rehearsals", json=body)).status_code == 409)
+
+        r = await manager.put(f"/api/rehearsals/{rid}", json={**body, "sceneId": "2.1", "endTime": "19:00"})
+        check("rehearsal update", r.status_code == 200 and r.json()["sceneId"] == "2.1" and r.json()["endTime"] == "19:00" and r.json()["act"] == 2)
+        listed = (await performer.get("/api/rehearsals")).json()
+        check("performer sees the rehearsal", [x["id"] for x in listed if x["id"] == rid] == [rid])
+        ghost = str(uuid.uuid4())
+        check("unknown rehearsal is 404", (await manager.put(f"/api/rehearsals/{ghost}", json={**body, "id": ghost})).status_code == 404)
+        check("body id must match the url", (await manager.put(f"/api/rehearsals/{rid}", json={**body, "id": ghost})).status_code == 422)
+    finally:
+        r = await manager.delete(f"/api/rehearsals/{rid}")
+    check("rehearsal delete", r.status_code == 204)
+    check("schedule is back to how it started", (await manager.get("/api/rehearsals")).json() == before)
+
+    # roster
+    original = (await admin.get("/api/roster")).json()
+    check("roster has four members", len(original) == 4 and original[0]["performer"] == "Test Performer 1")
+    check("manager cannot edit the roster", (await manager.put("/api/roster", json=original)).status_code == 403)
+    check("roster scene ids", {m["character"]: m["sceneIds"] for m in original}["Evan Hansen"] == ["1.1", "1.2", "2.1"])
+
+    changed = [{**m, "sceneIds": ["1.1", "2.1"]} if m["character"] == "Zoe Murphy" else m for m in original]
+    added = changed + [{"id": str(uuid.uuid4()), "performer": "Test Performer 2", "character": "Connor Murphy", "sceneIds": ["1.2"]}]
+    try:
+        check("unknown performer is rejected", (await admin.put("/api/roster", json=original + [{"id": str(uuid.uuid4()), "performer": "Nobody", "character": "Evan Hansen", "sceneIds": ["1.1"]}])).status_code == 422)
+        check("unknown scene is rejected", (await admin.put("/api/roster", json=[{**original[0], "sceneIds": ["9.9"]}])).status_code == 422)
+        check("same person twice as one character is rejected", (await admin.put("/api/roster", json=original + [{**original[0], "id": str(uuid.uuid4())}])).status_code == 422)
+        check("rejected edits changed nothing", (await admin.get("/api/roster")).json() == original)
+
+        r = await admin.put("/api/roster", json=added)
+        out = r.json()
+        zoe = next(m for m in out if m["character"] == "Zoe Murphy")
+        check("roster edit and add", r.status_code == 200 and len(out) == 5 and zoe["sceneIds"] == ["1.1", "2.1"])
+        scene_cast = {s["id"]: [c["character"] for c in s["cast"]] for s in (await admin.get("/api/scenes")).json()}
+        check("scene cast follows the roster", "Zoe Murphy" in scene_cast["1.1"])
+    finally:
+        r = await admin.put("/api/roster", json=original)
+    check("roster restored", r.status_code == 200 and r.json() == original)
+
+    # users and permissions
+    check("performer cannot list users", (await performer.get("/api/users")).status_code == 403)
+    users = (await admin.get("/api/users")).json()
+    by_email = {u["email"]: u for u in users}
+    check("users list", len(users) == 6 and by_email["admin@stagehub.com"]["role"] == "Administrator")
+    perf, boss = by_email["performer@stagehub.com"], by_email["admin@stagehub.com"]
+
+    try:
+        r = await admin.patch(f"/api/users/{perf['id']}", json={"permissions": PERFORMER_DEFAULTS + ["reports.view"]})
+        check("permission override persists", r.status_code == 200 and "reports.view" in (await performer.get("/api/me")).json()["permissions"])
+        r = await admin.patch(f"/api/users/{perf['id']}", json={"role": "Designer", "permissions": ["dashboard.view", "schedule.view", "roster.view", "reports.view"]})
+        check("role change", r.json()["role"] == "Designer" and stored("performer@stagehub.com") == ("production_team", None))
+    finally:
+        r = await admin.patch(f"/api/users/{perf['id']}", json={"role": "Performer", "permissions": PERFORMER_DEFAULTS})
+    check("performer restored", r.json()["role"] == "Performer" and stored("performer@stagehub.com") == ("cast", None))
+
+    r = await admin.patch(f"/api/users/{boss['id']}", json={"role": "Stage Manager", "permissions": sorted(MANAGER_DEFAULTS)})
+    check("last administrator cannot be demoted", r.status_code == 409)
+    r = await admin.patch(f"/api/users/{boss['id']}", json={"permissions": [p for p in ALL_PERMISSIONS if p != "users.manage"]})
+    check("last user manager cannot lose that permission", r.status_code == 409)
+    # a user manager who is not an administrator must not be able to create or edit one
+    mgr = by_email["manager@stagehub.com"]
+    try:
+        r = await admin.patch(f"/api/users/{mgr['id']}", json={"permissions": sorted(MANAGER_DEFAULTS) + ["users.manage"]})
+        check("manager granted users.manage", r.status_code == 200 and "users.manage" in (await manager.get("/api/me")).json()["permissions"])
+        r = await manager.patch(f"/api/users/{perf['id']}", json={"role": "Administrator"})
+        check("non-administrator cannot promote to Administrator", r.status_code == 403)
+        r = await manager.patch(f"/api/users/{boss['id']}", json={"permissions": ["dashboard.view", "users.manage"]})
+        check("non-administrator cannot edit an administrator", r.status_code == 403)
+        check("performer was not promoted", (await performer.get("/api/me")).json()["role"] == "Performer")
+    finally:
+        r = await admin.patch(f"/api/users/{mgr['id']}", json={"permissions": sorted(MANAGER_DEFAULTS)})
+    check("manager restored", r.status_code == 200 and stored("manager@stagehub.com") == ("stage_manager", None))
+
+    r = await admin.patch(f"/api/users/{uuid.uuid4()}", json={"role": "Performer"})
+    check("unknown user is 404", r.status_code == 404)
+    check("bad permission name is rejected", (await admin.patch(f"/api/users/{perf['id']}", json={"permissions": ["root"]})).status_code == 422)
+    check("admin still intact", (await admin.get("/api/me")).json()["permissions"] == ALL_PERMISSIONS)
+
+
+async def main():
+    clients = [new_client()]
+    for email in ("admin@stagehub.com", "manager@stagehub.com", "performer@stagehub.com"):
+        clients.append(await login(email))
+    try:
+        await run_checks(*clients)
+    finally:
+        for client in clients:
+            await client.aclose()
+
+    if failures:
+        print(f"{failures} check(s) failed")
+        sys.exit(1)
+    print("All checks passed")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
