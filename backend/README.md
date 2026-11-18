@@ -1,6 +1,6 @@
 # backend
 
-Postgres schema and database helpers for Stage Hub.
+Postgres schema, database helpers and the HTTP API for Stage Hub.
 
 ## Run it
 
@@ -12,9 +12,32 @@ python -m venv .venv
 pip install -r requirements.txt
 alembic upgrade head
 python scripts/verify_db.py
+python scripts/seed.py
+python scripts/verify_api.py
+python scripts/verify_solver.py
+uvicorn app.api:app --reload
 ```
 
 In Git Bash, activate with `source .venv/Scripts/activate` instead. `docker compose down -v` wipes the database.
+
+`seed.py` loads the demo show the frontend used to hard-code. Every account has the password `demo123`: `admin@`, `manager@`, `performer@` (Test Performer 1) and `performer2@` to `performer4@stagehub.com`. Interactive docs are at http://localhost:8000/docs. The frontend's dev server proxies `/api` to port 8000, so run both.
+
+## API
+
+Login is `POST /api/auth/login` (form fields `username` and `password`), which sets a cookie. Every other route needs it. JSON field names match the frontend types in `frontend/src/types`.
+
+| Route | Needs |
+|---|---|
+| `GET /api/me`, `/api/scenes`, `/api/conflicts` | any member |
+| `GET /api/roster` | `roster.view` |
+| `PUT /api/roster` (replaces the whole list) | `roster.edit` |
+| `GET /api/rehearsals` | `schedule.view` |
+| `POST /api/rehearsals`, `PUT` and `DELETE /api/rehearsals/{id}` | `schedule.edit` |
+| `GET /api/users`, `PATCH /api/users/{id}` | `users.manage` |
+
+The UI's roles map onto the database like this: Administrator is `users.is_superuser`, Stage Manager is `stage_manager`, Designer is `production_team` or `crew`, Performer is `cast`. A user gets their role's default permissions unless `production_members.permissions` holds an override. The defaults live in `app/api.py` and `frontend/src/types/permissions.ts`; change both together.
+
+Roster performers are matched by name against existing accounts, so someone must have an account before they can be cast. There is no sign-up route yet.
 
 ## Changing the schema
 
@@ -31,9 +54,15 @@ A production that has attendance, castings or conflicts cannot be deleted, becau
 ## Layout
 
 ```
+app/api.py             FastAPI app and routes
+app/auth.py            login (FastAPI-Users, cookie + JWT)
 app/db/models.py       tables
 app/db/session.py      sync and async sessions
 app/db/services/       membership lookup, solver read and write
+app/solver/            OR-Tools scheduler
 migrations/            alembic
 scripts/verify_db.py   checks that the schema enforces its rules
+scripts/seed.py        demo production and accounts
+scripts/verify_api.py  checks the routes, roles and permissions
+scripts/verify_solver.py  checks the read, solve and write round trip
 ```

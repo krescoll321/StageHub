@@ -1,20 +1,22 @@
+
+import '../styles/Sidebar.css'
+import type { StageHubUser } from '../types/permissions'
+
 type SidebarProps = {
   currentPage: string
   onPageChange: (page: string) => void
+  onLogout: () => void
+  currentUser: StageHubUser
+  allowedPages: string[]
 }
 
 function Sidebar({
   currentPage,
-  onPageChange
+  onPageChange,
+  onLogout,
+  currentUser,
+  allowedPages
 }: SidebarProps) {
-  const pages = [
-    'Dashboard',
-    'Schedule',
-    'Roster',
-    'Attendance',
-    'Reports'
-  ]
-
   return (
     <aside className="sidebar">
       <div className="sidebar-brand">
@@ -23,18 +25,33 @@ function Sidebar({
       </div>
 
       <nav className="sidebar-nav">
-        {pages.map((page) => (
+        {allowedPages.map(page => (
           <button
             key={page}
-            className={
-              currentPage === page ? 'active' : ''
-            }
+            className={currentPage === page ? 'active' : ''}
             onClick={() => onPageChange(page)}
           >
             {page}
           </button>
         ))}
       </nav>
+
+      <div className="sidebar-footer">
+        <div className="sidebar-user">
+          <div className="sidebar-avatar">
+            {currentUser.name.charAt(0)}
+          </div>
+
+          <div className="sidebar-user-info">
+            <strong>{currentUser.name}</strong>
+            <span>{currentUser.role}</span>
+          </div>
+        </div>
+
+        <button className="sidebar-logout" onClick={onLogout}>
+          Log Out
+        </button>
+      </div>
     </aside>
   )
 }

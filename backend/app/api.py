@@ -1,0 +1,555 @@
+import datetime as dt
+import uuid
+from collections import defaultdict
+from dataclasses import dataclass
+from typing import Annotated, Literal, get_args
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException
+from pydantic import BaseModel, StringConstraints, model_validator
+from sqlalchemy import and_, delete, func, insert, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth import auth_backend, current_user, fastapi_users
+from app.db.models import (
+    Casting,
+    Character,
+    Conflict,
+    Production,
+    ProductionMember,
+    Rehearsal,
+    RehearsalScene,
+    Scene,
+    SceneCharacter,
+    User,
+)
+from app.db.services.membership import get_membership_async
+from app.db.session import get_async_session
+
+# Mirrors frontend/src/types/permissions.ts; change both together.
+Permission = Literal[
+    "dashboard.view",
+    "schedule.view",
+    "schedule.edit",
+    "roster.view",
+    "roster.edit",
+    "attendance.view",
+    "attendance.edit",
+    "reports.view",
+    "reports.create",
+    "users.manage",
+]
+UserRole = Literal["Administrator", "Stage Manager", "Performer", "Designer"]
+ALL_PERMISSIONS = list(get_args(Permission))
+ROLE_PERMISSIONS = {
+    "Administrator": ALL_PERMISSIONS,
+    "Stage Manager": [
+        "dashboard.view",
+        "schedule.view",
+        "schedule.edit",
+        "roster.view",
+        "attendance.view",
+        "attendance.edit",
+        "reports.view",
+        "reports.create",
+    ],
+    "Performer": ["dashboard.view", "schedule.view", "roster.view"],
+    "Designer": ["dashboard.view", "schedule.view", "roster.view", "reports.view"],
+}
+# production_members.role <-> the label the UI shows; crew also shows as Designer.
+# Administrator is users.is_superuser, not a membership role.
+LABEL_OF = {
+    "stage_manager": "Stage Manager",
+    "production_team": "Designer",
+    "crew": "Designer",
+    "cast": "Performer",
+}
+ROLE_OF = {"Stage Manager": "stage_manager", "Designer": "production_team", "Performer": "cast"}
+
+NAME = func.coalesce(User.full_name, User.email)
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+# Field names are camelCase on purpose: this is the JSON the frontend types already expect.
+class StageHubUser(BaseModel):
+    id: str
+    name: str
+    email: str
+    role: str
+    permissions: list[str]
+
+
+class UserPatch(BaseModel):
+    role: UserRole | None = None
+    permissions: list[Permission] | None = None
+
+
+class CastMember(BaseModel):
+    character: str
+    performer: str
+
+
+class SceneOut(BaseModel):
+    id: str
+    act: int
+    scene: str
+    cast: list[CastMember]
+
+
+class ConflictOut(BaseModel):
+    performer: str
+    date: str
+    startTime: str
+    endTime: str
+
+
+class RosterMember(BaseModel):
+    id: str
+    performer: Name
+    character: Name
+    sceneIds: list[str]
+
+
+class RehearsalIn(BaseModel):
+    id: uuid.UUID
+    sceneId: str
+    date: dt.date
+    startTime: dt.time
+    endTime: dt.time
+
+    @model_validator(mode="after")
+    def _end_after_start(self):
+        if self.endTime <= self.startTime:
+            raise ValueError("endTime must be after startTime")
+        return self
+
+
+class RehearsalOut(SceneOut):
+    sceneId: str
+    date: str
+    startTime: str
+    endTime: str
+
+
+def hhmm(t: dt.time) -> str:
+    return t.strftime("%H:%M")
+
+
+def act_of(scene_label: str) -> int:
+    head = scene_label.split(".")[0]
+    # shortcut: labels are "<act>.<scene>"; anything else lands in act 1
+    return int(head) if head.isdigit() else 1
+
+
+def label_of(user: User, member: ProductionMember | None) -> str:
+    return "Administrator" if user.is_superuser else LABEL_OF[member.role]
+
+
+def permissions_of(user: User, member: ProductionMember | None) -> list[str]:
+    if member is not None and member.permissions is not None:
+        return list(member.permissions)
+    return list(ROLE_PERMISSIONS[label_of(user, member)])
+
+
+def to_user(user: User, member: ProductionMember | None) -> StageHubUser:
+    return StageHubUser(
+        id=str(user.id),
+        name=user.full_name or user.email,
+        email=user.email,
+        role=label_of(user, member),
+        permissions=permissions_of(user, member),
+    )
+
+
+@dataclass
+class Ctx:
+    session: AsyncSession
+    user: User
+    member: ProductionMember | None
+    production_id: uuid.UUID
+    permissions: list[str]
+
+
+async def get_ctx(
+    user: User = Depends(current_user), session: AsyncSession = Depends(get_async_session)
+) -> Ctx:
+    # shortcut: one show per account (first membership, or the first production for an
+    # administrator); add a production picker once a second show exists
+    production_id = await session.scalar(
+        select(ProductionMember.production_id)
+        .where(ProductionMember.user_id == user.id)
+        .order_by(ProductionMember.created_at)
+        .limit(1)
+    )
+    if production_id is None and user.is_superuser:
+        production_id = await session.scalar(
+            select(Production.id).order_by(Production.created_at).limit(1)
+        )
+    if production_id is None:
+        raise HTTPException(403, "You are not a member of any production.")
+    member = await get_membership_async(session, user.id, production_id)
+    return Ctx(session, user, member, production_id, permissions_of(user, member))
+
+
+def require(permission: Permission):
+    async def check(ctx: Ctx = Depends(get_ctx)) -> Ctx:
+        if permission not in ctx.permissions:
+            raise HTTPException(403, "You don't have permission to do that.")
+        return ctx
+
+    return check
+
+
+async def load_scenes(s: AsyncSession, pid: uuid.UUID) -> dict[uuid.UUID, SceneOut]:
+    scenes = await s.scalars(
+        select(Scene).where(Scene.production_id == pid).order_by(Scene.sort_order)
+    )
+    cast = defaultdict(list)
+    rows = await s.execute(
+        select(SceneCharacter.scene_id, Character.name, NAME)
+        .select_from(SceneCharacter)
+        .join(Character, Character.id == SceneCharacter.character_id)
+        .join(Casting, Casting.character_id == Character.id)
+        .join(ProductionMember, ProductionMember.id == Casting.member_id)
+        .join(User, User.id == ProductionMember.user_id)
+        .where(Character.production_id == pid)
+        .order_by(Character.name)
+    )
+    for scene_id, character, performer in rows:
+        cast[scene_id].append(CastMember(character=character, performer=performer))
+    return {
+        sc.id: SceneOut(
+            id=sc.scene_label,
+            act=act_of(sc.scene_label),
+            scene=sc.title or sc.scene_label,
+            cast=cast[sc.id],
+        )
+        for sc in scenes
+    }
+
+
+async def load_roster(s: AsyncSession, pid: uuid.UUID) -> list[RosterMember]:
+    rows = await s.execute(
+        select(Casting.id, NAME, Character.id, Character.name)
+        .select_from(Casting)
+        .join(Character, Character.id == Casting.character_id)
+        .join(ProductionMember, ProductionMember.id == Casting.member_id)
+        .join(User, User.id == ProductionMember.user_id)
+        .where(Character.production_id == pid)
+        .order_by(NAME, Character.name)
+    )
+    labels = defaultdict(list)
+    links = await s.execute(
+        select(SceneCharacter.character_id, Scene.scene_label)
+        .select_from(SceneCharacter)
+        .join(Scene, Scene.id == SceneCharacter.scene_id)
+        .where(Scene.production_id == pid)
+        .order_by(Scene.sort_order)
+    )
+    for character_id, label in links:
+        labels[character_id].append(label)
+    # a character cast to two people shares one scene list, so editing it edits both rows
+    return [
+        RosterMember(id=str(casting_id), performer=who, character=name, sceneIds=labels[char_id])
+        for casting_id, who, char_id, name in rows
+    ]
+
+
+async def load_rehearsals(
+    s: AsyncSession, pid: uuid.UUID, only: uuid.UUID | None = None
+) -> list[RehearsalOut]:
+    scenes = await load_scenes(s, pid)
+    query = (
+        select(Rehearsal, RehearsalScene.scene_id)
+        .select_from(Rehearsal)
+        .join(RehearsalScene, RehearsalScene.rehearsal_id == Rehearsal.id)
+        .join(Scene, Scene.id == RehearsalScene.scene_id)
+        .where(Rehearsal.production_id == pid)
+        .order_by(Rehearsal.event_date, Rehearsal.start_time, Scene.sort_order)
+    )
+    if only is not None:
+        query = query.where(Rehearsal.id == only)
+    out: dict[uuid.UUID, RehearsalOut] = {}
+    for r, scene_id in await s.execute(query):
+        # the UI shows one scene per rehearsal; rehearsals with none are left out
+        if r.id in out:
+            continue
+        sc = scenes[scene_id]
+        out[r.id] = RehearsalOut(
+            id=str(r.id),
+            sceneId=sc.id,
+            act=sc.act,
+            scene=sc.scene,
+            date=r.event_date.isoformat(),
+            startTime=hhmm(r.start_time),
+            endTime=hhmm(r.end_time),
+            cast=sc.cast,
+        )
+    return list(out.values())
+
+
+async def scene_uuid(s: AsyncSession, pid: uuid.UUID, label: str) -> uuid.UUID:
+    scene_id = await s.scalar(
+        select(Scene.id).where(Scene.production_id == pid, Scene.scene_label == label)
+    )
+    if scene_id is None:
+        raise HTTPException(422, f"Unknown scene '{label}'.")
+    return scene_id
+
+
+async def production_users(s: AsyncSession, pid: uuid.UUID):
+    rows = await s.execute(
+        select(User, ProductionMember)
+        .outerjoin(
+            ProductionMember,
+            and_(ProductionMember.user_id == User.id, ProductionMember.production_id == pid),
+        )
+        .where(or_(User.is_superuser, ProductionMember.id.is_not(None)))
+        .order_by(User.created_at, User.email)
+    )
+    return rows.all()
+
+
+api = APIRouter(prefix="/api")
+
+
+@api.get("/me", response_model=StageHubUser)
+async def me(ctx: Ctx = Depends(get_ctx)):
+    return to_user(ctx.user, ctx.member)
+
+
+@api.get("/scenes", response_model=list[SceneOut])
+async def scenes(ctx: Ctx = Depends(get_ctx)):
+    return list((await load_scenes(ctx.session, ctx.production_id)).values())
+
+
+@api.get("/conflicts", response_model=list[ConflictOut])
+async def conflicts(ctx: Ctx = Depends(get_ctx)):
+    # only hard conflicts: the UI treats every row here as "cannot schedule"
+    rows = await ctx.session.execute(
+        select(NAME, Conflict.conflict_date, Conflict.start_time, Conflict.end_time)
+        .select_from(Conflict)
+        .join(ProductionMember, ProductionMember.id == Conflict.member_id)
+        .join(User, User.id == ProductionMember.user_id)
+        .where(ProductionMember.production_id == ctx.production_id, Conflict.is_hard)
+        .order_by(Conflict.conflict_date, Conflict.start_time)
+    )
+    return [
+        ConflictOut(performer=who, date=d.isoformat(), startTime=hhmm(st), endTime=hhmm(et))
+        for who, d, st, et in rows
+    ]
+
+
+@api.get("/roster", response_model=list[RosterMember])
+async def get_roster(ctx: Ctx = Depends(require("roster.view"))):
+    return await load_roster(ctx.session, ctx.production_id)
+
+
+@api.put("/roster", response_model=list[RosterMember])
+async def put_roster(body: list[RosterMember], ctx: Ctx = Depends(require("roster.edit"))):
+    """Replace the production's roster with `body` in one transaction."""
+    s, pid = ctx.session, ctx.production_id
+    member_rows = await s.execute(
+        select(ProductionMember.id, NAME)
+        .select_from(ProductionMember)
+        .join(User, User.id == ProductionMember.user_id)
+        .where(ProductionMember.production_id == pid)
+    )
+    # members can share a name, so keep every id per name and each member's own name
+    names: dict[uuid.UUID, str] = {}
+    by_name: dict[str, list[uuid.UUID]] = defaultdict(list)
+    for member_id, name in member_rows:
+        names[member_id] = name.lower()
+        by_name[name.lower()].append(member_id)
+    scene_rows = await s.execute(
+        select(Scene.id, Scene.scene_label).where(Scene.production_id == pid)
+    )
+    scenes = {label: scene_id for scene_id, label in scene_rows}
+    characters = {
+        c.name.lower(): c
+        for c in await s.scalars(select(Character).where(Character.production_id == pid))
+    }
+    existing = {
+        str(c.id): c
+        for c in await s.scalars(
+            select(Casting)
+            .join(Character, Character.id == Casting.character_id)
+            .where(Character.production_id == pid)
+        )
+    }
+
+    # deletes go first so a removed row can be re-added without tripping the unique constraint
+    keep = {r.id for r in body}
+    for casting_id, casting in existing.items():
+        if casting_id not in keep:
+            await s.delete(casting)
+    await s.flush()
+
+    pairs: set[tuple[uuid.UUID, uuid.UUID]] = set()
+    character_scenes: dict[uuid.UUID, set[uuid.UUID]] = {}
+    for r in body:
+        casting = existing.get(r.id)
+        wanted = r.performer.lower()
+        if casting is not None and names.get(casting.member_id) == wanted:
+            # name unchanged: keep this person even if another member has the same name
+            member_id = casting.member_id
+        else:
+            matches = by_name.get(wanted, [])
+            if not matches:
+                raise HTTPException(422, f"'{r.performer}' is not a member of this production.")
+            if len(matches) > 1:
+                raise HTTPException(
+                    422, f"More than one member is named '{r.performer}'. Rename one of them first."
+                )
+            member_id = matches[0]
+        unknown = [label for label in r.sceneIds if label not in scenes]
+        if unknown:
+            raise HTTPException(422, f"Unknown scene '{unknown[0]}'.")
+        character = characters.get(r.character.lower())
+        if character is None:
+            character = Character(id=uuid.uuid4(), production_id=pid, name=r.character)
+            characters[r.character.lower()] = character
+            s.add(character)
+        if (member_id, character.id) in pairs:
+            raise HTTPException(422, f"{r.performer} is listed twice as {r.character}.")
+        pairs.add((member_id, character.id))
+        if casting is None:
+            s.add(Casting(id=uuid.uuid4(), member_id=member_id, character_id=character.id))
+        else:
+            casting.member_id, casting.character_id = member_id, character.id
+        character_scenes[character.id] = {scenes[label] for label in r.sceneIds}
+
+    await s.flush()
+    if character_scenes:
+        await s.execute(
+            delete(SceneCharacter).where(SceneCharacter.character_id.in_(list(character_scenes)))
+        )
+        links = [
+            {"scene_id": scene_id, "character_id": character_id}
+            for character_id, scene_ids in character_scenes.items()
+            for scene_id in scene_ids
+        ]
+        if links:
+            await s.execute(insert(SceneCharacter), links)
+    await s.commit()
+    return await load_roster(s, pid)
+
+
+@api.get("/rehearsals", response_model=list[RehearsalOut])
+async def get_rehearsals(ctx: Ctx = Depends(require("schedule.view"))):
+    return await load_rehearsals(ctx.session, ctx.production_id)
+
+
+@api.post("/rehearsals", response_model=RehearsalOut, status_code=201)
+async def create_rehearsal(body: RehearsalIn, ctx: Ctx = Depends(require("schedule.edit"))):
+    s, pid = ctx.session, ctx.production_id
+    scene_id = await scene_uuid(s, pid, body.sceneId)
+    if await s.get(Rehearsal, body.id) is not None:
+        raise HTTPException(409, "That rehearsal already exists.")
+    s.add(
+        Rehearsal(
+            id=body.id,
+            production_id=pid,
+            event_date=body.date,
+            start_time=body.startTime,
+            end_time=body.endTime,
+            origin="manual",
+        )
+    )
+    s.add(RehearsalScene(rehearsal_id=body.id, scene_id=scene_id))
+    await s.commit()
+    return (await load_rehearsals(s, pid, body.id))[0]
+
+
+async def get_rehearsal(s: AsyncSession, pid: uuid.UUID, rehearsal_id: uuid.UUID) -> Rehearsal:
+    rehearsal = await s.scalar(
+        select(Rehearsal).where(Rehearsal.id == rehearsal_id, Rehearsal.production_id == pid)
+    )
+    if rehearsal is None:
+        raise HTTPException(404, "Rehearsal not found.")
+    return rehearsal
+
+
+@api.put("/rehearsals/{rehearsal_id}", response_model=RehearsalOut)
+async def update_rehearsal(
+    rehearsal_id: uuid.UUID, body: RehearsalIn, ctx: Ctx = Depends(require("schedule.edit"))
+):
+    s, pid = ctx.session, ctx.production_id
+    if body.id != rehearsal_id:
+        raise HTTPException(422, "The id in the body must match the URL.")
+    rehearsal = await get_rehearsal(s, pid, rehearsal_id)
+    scene_id = await scene_uuid(s, pid, body.sceneId)
+    rehearsal.event_date = body.date
+    rehearsal.start_time = body.startTime
+    rehearsal.end_time = body.endTime
+    await s.execute(delete(RehearsalScene).where(RehearsalScene.rehearsal_id == rehearsal_id))
+    s.add(RehearsalScene(rehearsal_id=rehearsal_id, scene_id=scene_id))
+    await s.commit()
+    return (await load_rehearsals(s, pid, rehearsal_id))[0]
+
+
+@api.delete("/rehearsals/{rehearsal_id}", status_code=204)
+async def delete_rehearsal(rehearsal_id: uuid.UUID, ctx: Ctx = Depends(require("schedule.edit"))):
+    # the database cascades to this rehearsal's calls, attendance and reports
+    await ctx.session.delete(await get_rehearsal(ctx.session, ctx.production_id, rehearsal_id))
+    await ctx.session.commit()
+
+
+@api.get("/users", response_model=list[StageHubUser])
+async def get_users(ctx: Ctx = Depends(require("users.manage"))):
+    return [to_user(u, m) for u, m in await production_users(ctx.session, ctx.production_id)]
+
+
+@api.patch("/users/{user_id}", response_model=StageHubUser)
+async def patch_user(
+    user_id: uuid.UUID, body: UserPatch, ctx: Ctx = Depends(require("users.manage"))
+):
+    s, pid = ctx.session, ctx.production_id
+    rows = await production_users(s, pid)
+    found = next(((u, m) for u, m in rows if u.id == user_id), None)
+    if found is None:
+        raise HTTPException(404, "User not found.")
+    user, member = found
+
+    before = label_of(user, member)
+    target = body.role or before
+    # is_superuser is global, so only an administrator may grant it or touch someone who has it
+    if (target == "Administrator" or user.is_superuser) and not ctx.user.is_superuser:
+        raise HTTPException(403, "Only administrators can change an administrator.")
+    if body.permissions is not None:
+        permissions = body.permissions
+    elif target == before:
+        permissions = permissions_of(user, member)
+    else:
+        permissions = ROLE_PERMISSIONS[target]
+
+    # never leave the show without an administrator who can manage users
+    manages_now = user.is_superuser and "users.manage" in permissions_of(user, member)
+    manages_after = target == "Administrator" and "users.manage" in permissions
+    if manages_now and not manages_after:
+        others = [
+            u for u, m in rows
+            if u.is_superuser and u.is_active and u.id != user.id
+            and "users.manage" in permissions_of(u, m)
+        ]
+        if not others:
+            raise HTTPException(409, "At least one administrator must keep user management access.")
+
+    user.is_superuser = target == "Administrator"
+    override = None if set(permissions) == set(ROLE_PERMISSIONS[target]) else list(permissions)
+    if member is None and (target != "Administrator" or override is not None):
+        member = ProductionMember(
+            id=uuid.uuid4(), user_id=user.id, production_id=pid, role=ROLE_OF.get(target, "stage_manager")
+        )
+        s.add(member)
+    if member is not None:
+        # only rewrite the stored role when the label really changes, so crew stays crew
+        if target != "Administrator" and LABEL_OF[member.role] != target:
+            member.role = ROLE_OF[target]
+        member.permissions = override
+    await s.commit()
+    return to_user(user, member)
+
+
+app = FastAPI(title="Stage Hub")
+app.include_router(fastapi_users.get_auth_router(auth_backend), prefix="/api/auth", tags=["auth"])
+app.include_router(api)
