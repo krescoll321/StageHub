@@ -1,3 +1,4 @@
+
 import datetime as dt
 import uuid
 from collections import defaultdict
@@ -8,6 +9,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, StringConstraints, model_validator
 from sqlalchemy import and_, delete, func, insert, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from app.auth import auth_backend, current_user, fastapi_users
 from app.db.models import (
@@ -23,7 +25,9 @@ from app.db.models import (
     User,
 )
 from app.db.services.membership import get_membership_async
+from app.db.services.solver_io import read_constraints, write_schedule
 from app.db.session import get_async_session
+from app.solver.scheduler import solve_schedule
 
 # Mirrors frontend/src/types/permissions.ts; change both together.
 Permission = Literal[
@@ -548,6 +552,61 @@ async def patch_user(
         member.permissions = override
     await s.commit()
     return to_user(user, member)
+
+
+@api.post("/schedule/generate")
+async def generate_schedule(ctx: Ctx = Depends(require("schedule.edit"))):
+    """Generate a schedule for an empty production, then save it in one transaction."""
+    session, production_id = ctx.session, ctx.production_id
+
+    # Protect manual rehearsals, attendance, and reports from regeneration.
+    existing = await session.scalar(
+        select(Rehearsal.id)
+        .where(Rehearsal.production_id == production_id)
+        .limit(1)
+    )
+    if existing is not None:
+        raise HTTPException(
+            409,
+            "This production already has rehearsals. Use an empty test production.",
+        )
+
+    data = await session.run_sync(
+        lambda sync_session: read_constraints(sync_session, production_id)
+    )
+    if not data["scenes"]:
+        raise HTTPException(422, "No scenes are available to schedule.")
+    if not data["time_slots"]:
+        raise HTTPException(422, "No rehearsal slots are available.")
+
+    # CP-SAT is synchronous; run it outside the async event loop.
+    try:
+        assignments = await run_in_threadpool(solve_schedule, data)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    if not assignments:
+        raise HTTPException(409, "No feasible schedule could be generated.")
+
+    try:
+        await session.run_sync(
+            lambda sync_session: write_schedule(
+                sync_session, production_id, assignments
+            )
+        )
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise
+
+    return {
+        "message": "Schedule generated successfully",
+        "production_id": str(production_id),
+        "assignments": [
+            {"scene": assignment.scene, "slot": assignment.slot}
+            for assignment in assignments
+        ],
+    }
 
 
 app = FastAPI(title="Stage Hub")
