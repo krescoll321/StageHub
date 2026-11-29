@@ -13,13 +13,16 @@ from starlette.concurrency import run_in_threadpool
 
 from app.auth import auth_backend, current_user, fastapi_users
 from app.db.models import (
+    Attendance,
     Casting,
     Character,
     Conflict,
     Production,
     ProductionMember,
     Rehearsal,
+    RehearsalCall,
     RehearsalScene,
+    Report,
     Scene,
     SceneCharacter,
     User,
@@ -27,7 +30,7 @@ from app.db.models import (
 from app.db.services.membership import get_membership_async
 from app.db.services.solver_io import read_constraints, write_schedule
 from app.db.session import get_async_session
-from app.solver.scheduler import solve_schedule
+from app.solver.scheduler import ScheduleInfeasibleError, solve_schedule
 
 # Mirrors frontend/src/types/permissions.ts; change both together.
 Permission = Literal[
@@ -125,6 +128,45 @@ class RehearsalIn(BaseModel):
         if self.endTime <= self.startTime:
             raise ValueError("endTime must be after startTime")
         return self
+
+
+class ReportFields(BaseModel):
+    staffPresent: str = ""
+    calledToday: str = ""
+    late: str = ""
+    absent: str = ""
+    injuries: str = ""
+    illnesses: str = ""
+    timekeeping: str = ""
+    productionNotes: str = ""
+    rehearsalNotes: str = ""
+
+
+class ReportOut(ReportFields):
+    id: str
+    rehearsalId: str
+    date: str
+    author: str
+    createdAt: str
+
+
+class ReminderPreviewOut(BaseModel):
+    memberId: str
+    performer: str
+    phoneStatus: Literal["ready", "missing_phone"]
+    message: str
+    sent: bool = False
+
+
+class AttendanceUpdate(BaseModel):
+    status: Literal["not_marked", "present", "late", "absent"]
+
+
+class AttendanceOut(BaseModel):
+    memberId: str
+    performer: str
+    character: str
+    status: str
 
 
 class RehearsalOut(SceneOut):
@@ -498,6 +540,180 @@ async def delete_rehearsal(rehearsal_id: uuid.UUID, ctx: Ctx = Depends(require("
     await ctx.session.commit()
 
 
+async def rehearsal_attendance_cast(
+    s: AsyncSession, pid: uuid.UUID, rehearsal_id: uuid.UUID
+) -> list[tuple[uuid.UUID, str, str]]:
+    """Return the actual cast of this rehearsal, including manually created ones."""
+    await get_rehearsal(s, pid, rehearsal_id)
+    rows = await s.execute(
+        select(ProductionMember.id, NAME, Character.name)
+        .select_from(RehearsalScene)
+        .join(SceneCharacter, SceneCharacter.scene_id == RehearsalScene.scene_id)
+        .join(Character, Character.id == SceneCharacter.character_id)
+        .join(Casting, Casting.character_id == Character.id)
+        .join(ProductionMember, ProductionMember.id == Casting.member_id)
+        .join(User, User.id == ProductionMember.user_id)
+        .where(RehearsalScene.rehearsal_id == rehearsal_id)
+        .order_by(NAME, Character.name)
+        .distinct()
+    )
+    return list(rows.all())
+
+
+@api.get(
+    "/rehearsals/{rehearsal_id}/attendance",
+    response_model=list[AttendanceOut],
+)
+async def get_attendance(
+    rehearsal_id: uuid.UUID,
+    ctx: Ctx = Depends(require("attendance.view")),
+):
+    s, pid = ctx.session, ctx.production_id
+    cast = await rehearsal_attendance_cast(s, pid, rehearsal_id)
+    rows = await s.execute(
+        select(Attendance.member_id, Attendance.status).where(
+            Attendance.rehearsal_id == rehearsal_id
+        )
+    )
+    statuses = dict(rows.all())
+    return [
+        AttendanceOut(
+            memberId=str(member_id),
+            performer=name,
+            character=character,
+            status=statuses.get(member_id, "not_marked"),
+        )
+        for member_id, name, character in cast
+    ]
+
+
+@api.put("/rehearsals/{rehearsal_id}/attendance/{member_id}")
+async def set_attendance(
+    rehearsal_id: uuid.UUID,
+    member_id: uuid.UUID,
+    body: AttendanceUpdate,
+    ctx: Ctx = Depends(require("attendance.edit")),
+):
+    s, pid = ctx.session, ctx.production_id
+    cast = await rehearsal_attendance_cast(s, pid, rehearsal_id)
+    if member_id not in {member for member, _, _ in cast}:
+        raise HTTPException(404, "Performer is not cast in this rehearsal.")
+
+    existing = await s.scalar(
+        select(Attendance).where(
+            Attendance.rehearsal_id == rehearsal_id,
+            Attendance.member_id == member_id,
+        )
+    )
+    if body.status == "not_marked":
+        if existing is not None:
+            await s.delete(existing)
+    elif existing is not None:
+        existing.status = body.status
+    else:
+        s.add(
+            Attendance(
+                id=uuid.uuid4(),
+                rehearsal_id=rehearsal_id,
+                member_id=member_id,
+                status=body.status,
+            )
+        )
+    await s.commit()
+    return {"memberId": str(member_id), "status": body.status}
+
+
+def report_to_out(report: Report, rehearsal: Rehearsal, author: str) -> ReportOut:
+    try:
+        fields = ReportFields.model_validate_json(report.notes or "{}")
+    except (ValueError, TypeError):
+        # Older free-text reports are still readable.
+        fields = ReportFields(rehearsalNotes=report.notes or "")
+    return ReportOut(
+        id=str(report.id),
+        rehearsalId=str(report.rehearsal_id),
+        date=rehearsal.event_date.isoformat(),
+        author=author,
+        createdAt=report.created_at.isoformat() if report.created_at else "",
+        **fields.model_dump(),
+    )
+
+
+@api.get(
+    "/rehearsals/{rehearsal_id}/reminders/preview",
+    response_model=list[ReminderPreviewOut],
+)
+async def preview_rehearsal_reminders(
+    rehearsal_id: uuid.UUID,
+    ctx: Ctx = Depends(require("schedule.edit")),
+):
+    """Preview SMS copy for called performers. Does not contact Twilio or send."""
+    s, pid = ctx.session, ctx.production_id
+    rehearsal = await get_rehearsal(s, pid, rehearsal_id)
+    rows = await s.execute(
+        select(ProductionMember.id, NAME, User.phone, RehearsalCall.call_time)
+        .select_from(RehearsalCall)
+        .join(ProductionMember, ProductionMember.id == RehearsalCall.member_id)
+        .join(User, User.id == ProductionMember.user_id)
+        .where(
+            RehearsalCall.rehearsal_id == rehearsal_id,
+            ProductionMember.production_id == pid,
+        )
+        .order_by(NAME)
+    )
+    out = []
+    for member_id, name, phone, call_time in rows.all():
+        room = f" in {rehearsal.room}" if rehearsal.room else ""
+        message = (
+            f"StageHub rehearsal reminder for {name}: "
+            f"{rehearsal.event_date.isoformat()} at {hhmm(call_time)}{room}. "
+            "Please arrive on time."
+        )
+        out.append(
+            ReminderPreviewOut(
+                memberId=str(member_id),
+                performer=name,
+                phoneStatus="ready" if phone and phone.strip() else "missing_phone",
+                message=message,
+            )
+        )
+    return out
+
+
+@api.get("/reports", response_model=list[ReportOut])
+async def list_reports(ctx: Ctx = Depends(require("reports.view"))):
+    rows = await ctx.session.execute(
+        select(Report, Rehearsal, NAME)
+        .join(Rehearsal, Rehearsal.id == Report.rehearsal_id)
+        .join(ProductionMember, ProductionMember.id == Report.author_id)
+        .join(User, User.id == ProductionMember.user_id)
+        .where(Rehearsal.production_id == ctx.production_id)
+        .order_by(Report.created_at.desc(), Report.id.desc())
+    )
+    return [report_to_out(r, rehearsal, name) for r, rehearsal, name in rows.all()]
+
+
+@api.post("/rehearsals/{rehearsal_id}/reports", response_model=ReportOut, status_code=201)
+async def create_report(
+    rehearsal_id: uuid.UUID,
+    body: ReportFields,
+    ctx: Ctx = Depends(require("reports.create")),
+):
+    rehearsal = await get_rehearsal(ctx.session, ctx.production_id, rehearsal_id)
+    if ctx.member is None:
+        raise HTTPException(403, "A production membership is required to author a report.")
+    report = Report(
+        id=uuid.uuid4(),
+        rehearsal_id=rehearsal.id,
+        author_id=ctx.member.id,
+        notes=body.model_dump_json(),
+    )
+    ctx.session.add(report)
+    await ctx.session.commit()
+    await ctx.session.refresh(report)
+    return report_to_out(report, rehearsal, ctx.user.full_name or ctx.user.email)
+
+
 @api.get("/users", response_model=list[StageHubUser])
 async def get_users(ctx: Ctx = Depends(require("users.manage"))):
     return [to_user(u, m) for u, m in await production_users(ctx.session, ctx.production_id)]
@@ -581,12 +797,20 @@ async def generate_schedule(ctx: Ctx = Depends(require("schedule.edit"))):
 
     # CP-SAT is synchronous; run it outside the async event loop.
     try:
-        assignments = await run_in_threadpool(solve_schedule, data)
+        try:
+            assignments = await run_in_threadpool(solve_schedule, data)
+        except ScheduleInfeasibleError:
+            # Preserve all essential constraints, scheduling as many scenes
+            # as possible when a complete schedule does not fit.
+            assignments = await run_in_threadpool(solve_schedule, data, best_effort=True)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    except ScheduleInfeasibleError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
     if not assignments:
-        raise HTTPException(409, "No feasible schedule could be generated.")
+        raise HTTPException(409, "No scenes could be scheduled without violating hard constraints.")
+    unscheduled = [scene for scene in data["scenes"] if scene not in {a.scene for a in assignments}]
 
     try:
         await session.run_sync(
@@ -600,7 +824,9 @@ async def generate_schedule(ctx: Ctx = Depends(require("schedule.edit"))):
         raise
 
     return {
-        "message": "Schedule generated successfully",
+        "message": "Partial schedule generated" if unscheduled else "Schedule generated successfully",
+        "partial": bool(unscheduled),
+        "unscheduled_scenes": unscheduled,
         "production_id": str(production_id),
         "assignments": [
             {"scene": assignment.scene, "slot": assignment.slot}
