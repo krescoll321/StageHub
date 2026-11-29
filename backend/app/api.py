@@ -1,4 +1,3 @@
-
 import datetime as dt
 import uuid
 from collections import defaultdict
@@ -108,9 +107,14 @@ class ConflictOut(BaseModel):
 
 class RosterMember(BaseModel):
     id: str
+    memberId: uuid.UUID
     performer: Name
     character: Name
     sceneIds: list[str]
+
+class RosterEligibleMember(BaseModel):
+    id: str
+    name: str
 
 
 class RehearsalIn(BaseModel):
@@ -233,7 +237,7 @@ async def load_scenes(s: AsyncSession, pid: uuid.UUID) -> dict[uuid.UUID, SceneO
 
 async def load_roster(s: AsyncSession, pid: uuid.UUID) -> list[RosterMember]:
     rows = await s.execute(
-        select(Casting.id, NAME, Character.id, Character.name)
+        select(Casting.id, ProductionMember.id, NAME, Character.id, Character.name)
         .select_from(Casting)
         .join(Character, Character.id == Casting.character_id)
         .join(ProductionMember, ProductionMember.id == Casting.member_id)
@@ -253,8 +257,14 @@ async def load_roster(s: AsyncSession, pid: uuid.UUID) -> list[RosterMember]:
         labels[character_id].append(label)
     # a character cast to two people shares one scene list, so editing it edits both rows
     return [
-        RosterMember(id=str(casting_id), performer=who, character=name, sceneIds=labels[char_id])
-        for casting_id, who, char_id, name in rows
+        RosterMember(
+            id=str(casting_id),
+            memberId=member_id,
+            performer=who,
+            character=name,
+            sceneIds=labels[char_id],
+        )
+        for casting_id, member_id, who, char_id, name in rows
     ]
 
 
@@ -342,6 +352,24 @@ async def conflicts(ctx: Ctx = Depends(get_ctx)):
         for who, d, st, et in rows
     ]
 
+@api.get("/roster/members", response_model=list[RosterEligibleMember])
+async def get_roster_members(
+    ctx: Ctx = Depends(require("roster.edit"))
+):
+    s, pid = ctx.session, ctx.production_id
+
+    rows = await s.execute(
+        select(ProductionMember.id, NAME)
+        .select_from(ProductionMember)
+        .join(User, User.id == ProductionMember.user_id)
+        .where(ProductionMember.production_id == pid)
+        .order_by(NAME)
+    )
+
+    return [
+        RosterEligibleMember(id=str(member_id), name=name)
+        for member_id, name in rows
+    ]
 
 @api.get("/roster", response_model=list[RosterMember])
 async def get_roster(ctx: Ctx = Depends(require("roster.view"))):
@@ -358,12 +386,8 @@ async def put_roster(body: list[RosterMember], ctx: Ctx = Depends(require("roste
         .join(User, User.id == ProductionMember.user_id)
         .where(ProductionMember.production_id == pid)
     )
-    # members can share a name, so keep every id per name and each member's own name
-    names: dict[uuid.UUID, str] = {}
-    by_name: dict[str, list[uuid.UUID]] = defaultdict(list)
-    for member_id, name in member_rows:
-        names[member_id] = name.lower()
-        by_name[name.lower()].append(member_id)
+    # Only production members can be assigned to castings.
+    eligible_member_ids = {member_id for member_id, _ in member_rows}
     scene_rows = await s.execute(
         select(Scene.id, Scene.scene_label).where(Scene.production_id == pid)
     )
@@ -383,6 +407,8 @@ async def put_roster(body: list[RosterMember], ctx: Ctx = Depends(require("roste
 
     # deletes go first so a removed row can be re-added without tripping the unique constraint
     keep = {r.id for r in body}
+    if len(keep) != len(body):
+        raise HTTPException(422, "Duplicate casting IDs in roster.")
     for casting_id, casting in existing.items():
         if casting_id not in keep:
             await s.delete(casting)
@@ -392,27 +418,19 @@ async def put_roster(body: list[RosterMember], ctx: Ctx = Depends(require("roste
     character_scenes: dict[uuid.UUID, set[uuid.UUID]] = {}
     for r in body:
         casting = existing.get(r.id)
-        wanted = r.performer.lower()
-        if casting is not None and names.get(casting.member_id) == wanted:
-            # name unchanged: keep this person even if another member has the same name
-            member_id = casting.member_id
-        else:
-            matches = by_name.get(wanted, [])
-            if not matches:
-                raise HTTPException(422, f"'{r.performer}' is not a member of this production.")
-            if len(matches) > 1:
-                raise HTTPException(
-                    422, f"More than one member is named '{r.performer}'. Rename one of them first."
-                )
-            member_id = matches[0]
+        member_id = r.memberId
+        if member_id not in eligible_member_ids:
+            raise HTTPException(422, "Selected performer is not a member of this production.")
         unknown = [label for label in r.sceneIds if label not in scenes]
         if unknown:
             raise HTTPException(422, f"Unknown scene '{unknown[0]}'.")
         character = characters.get(r.character.lower())
         if character is None:
             character = Character(id=uuid.uuid4(), production_id=pid, name=r.character)
-            characters[r.character.lower()] = character
             s.add(character)
+            # Insert the character before creating a casting that references it.
+            await s.flush()
+            characters[r.character.lower()] = character
         if (member_id, character.id) in pairs:
             raise HTTPException(422, f"{r.performer} is listed twice as {r.character}.")
         pairs.add((member_id, character.id))
