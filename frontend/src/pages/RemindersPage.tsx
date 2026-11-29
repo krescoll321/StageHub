@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { api } from '../api'
 import type { ScheduledRehearsal } from '../types/rehearsal'
 
@@ -13,21 +13,11 @@ type Preview = {
 type Props = { rehearsals: ScheduledRehearsal[] }
 
 function RemindersPage({ rehearsals }: Props) {
-  const [rehearsalId, setRehearsalId] = useState(rehearsals[0]?.id ?? '')
+  const [preferredId, setPreferredId] = useState('')
+  const rehearsalId = rehearsals.some(item => item.id === preferredId) ? preferredId : (rehearsals[0]?.id ?? '')
   const [previews, setPreviews] = useState<Preview[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-
-  useEffect(() => {
-    if (!rehearsals.some(rehearsal => rehearsal.id === rehearsalId)) {
-      setRehearsalId(rehearsals[0]?.id ?? '')
-    }
-  }, [rehearsals, rehearsalId])
-
-  useEffect(() => {
-    setPreviews([])
-    setError('')
-  }, [rehearsalId])
 
   async function preview() {
     if (!rehearsalId || loading) return
@@ -58,7 +48,11 @@ function RemindersPage({ rehearsals }: Props) {
         <select
           id="reminder-rehearsal"
           value={rehearsalId}
-          onChange={event => setRehearsalId(event.target.value)}
+          onChange={event => {
+            setPreferredId(event.target.value)
+            setPreviews([])
+            setError('')
+          }}
           style={{ padding: 12, maxWidth: '100%', marginTop: 8 }}
         >
           {rehearsals.length === 0 && <option value="">No rehearsals scheduled</option>}

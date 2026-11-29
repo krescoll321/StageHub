@@ -22,27 +22,50 @@ const labels: Record<AttendanceStatus, string> = {
 }
 
 function AttendancePage({ rehearsals, canEdit }: AttendancePageProps) {
-  const [selectedId, setSelectedId] = useState(rehearsals[0]?.id ?? '')
+  const [preferredId, setPreferredId] = useState('')
+  const selectedId = rehearsals.some(item => item.id === preferredId)
+    ? preferredId : (rehearsals[0]?.id ?? '')
+
+  return (
+    <div>
+      <div className="page-header">
+        <div>
+          <h1>Attendance</h1>
+          <p>Track performer attendance for a specific rehearsal. Changes save automatically.</p>
+        </div>
+      </div>
+      <div style={{ marginBottom: 24 }}>
+        <label htmlFor="rehearsal-attendance-select" style={{ display: 'block', marginBottom: 8 }}>
+          <strong>Choose rehearsal</strong>
+        </label>
+        <select
+          id="rehearsal-attendance-select"
+          value={selectedId}
+          onChange={event => setPreferredId(event.target.value)}
+          style={{ maxWidth: '100%', padding: 12 }}
+        >
+          {rehearsals.length === 0 && <option value="">No rehearsals scheduled</option>}
+          {rehearsals.map(rehearsal => (
+            <option key={rehearsal.id} value={rehearsal.id}>
+              {rehearsal.date} · {rehearsal.startTime}–{rehearsal.endTime} · {rehearsal.scene}
+            </option>
+          ))}
+        </select>
+      </div>
+      <AttendanceForRehearsal key={selectedId} selectedId={selectedId} canEdit={canEdit} />
+    </div>
+  )
+}
+
+function AttendanceForRehearsal({ selectedId, canEdit }: { selectedId: string; canEdit: boolean }) {
   const [rows, setRows] = useState<AttendanceRow[]>([])
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(Boolean(selectedId))
   const [savingId, setSavingId] = useState<string | null>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
-    if (!rehearsals.some(item => item.id === selectedId)) {
-      setSelectedId(rehearsals[0]?.id ?? '')
-    }
-  }, [rehearsals, selectedId])
-
-  useEffect(() => {
-    if (!selectedId) {
-      setRows([])
-      return
-    }
+    if (!selectedId) return
     let cancelled = false
-    setLoading(true)
-    setError('')
-    setRows([])
     api<AttendanceRow[]>(`/rehearsals/${selectedId}/attendance`)
       .then(result => {
         if (!cancelled) setRows(result)
@@ -84,30 +107,6 @@ function AttendancePage({ rehearsals, canEdit }: AttendancePageProps) {
 
   return (
     <div>
-      <div className="page-header">
-        <div>
-          <h1>Attendance</h1>
-          <p>Track performer attendance for a specific rehearsal. Changes save automatically.</p>
-        </div>
-      </div>
-      <div style={{ marginBottom: 24 }}>
-        <label htmlFor="rehearsal-attendance-select" style={{ display: 'block', marginBottom: 8 }}>
-          <strong>Choose rehearsal</strong>
-        </label>
-        <select
-          id="rehearsal-attendance-select"
-          value={selectedId}
-          onChange={event => setSelectedId(event.target.value)}
-          style={{ maxWidth: '100%', padding: 12 }}
-        >
-          {rehearsals.length === 0 && <option value="">No rehearsals scheduled</option>}
-          {rehearsals.map(rehearsal => (
-            <option key={rehearsal.id} value={rehearsal.id}>
-              {rehearsal.date} · {rehearsal.startTime}–{rehearsal.endTime} · {rehearsal.scene}
-            </option>
-          ))}
-        </select>
-      </div>
       <div className="attendance-summary">
         <div className="summary-item"><span className="status-badge present">Present</span><strong>{counts.present}</strong></div>
         <div className="summary-item"><span className="status-badge late">Late</span><strong>{counts.late}</strong></div>

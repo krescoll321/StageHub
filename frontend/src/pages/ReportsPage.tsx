@@ -45,7 +45,8 @@ function readableDate(date: string) {
 }
 
 function ReportsPage({ rehearsals, canCreate }: Props) {
-  const [rehearsalId, setRehearsalId] = useState(rehearsals[0]?.id ?? '')
+  const [preferredId, setPreferredId] = useState('')
+  const rehearsalId = rehearsals.some(item => item.id === preferredId) ? preferredId : (rehearsals[0]?.id ?? '')
   const [fields, setFields] = useState<ReportFields>(emptyFields)
   const [reports, setReports] = useState<SavedReport[]>([])
   const [selectedReportId, setSelectedReportId] = useState('')
@@ -57,12 +58,7 @@ function ReportsPage({ rehearsals, canCreate }: Props) {
   const selectedReport = reports.find(r => r.id === selectedReportId)
 
   useEffect(() => {
-    if (!rehearsals.some(r => r.id === rehearsalId)) setRehearsalId(rehearsals[0]?.id ?? '')
-  }, [rehearsals, rehearsalId])
-
-  useEffect(() => {
     let active = true
-    setLoading(true)
     api<SavedReport[]>('/reports')
       .then(data => { if (active) setReports(data) })
       .catch(err => { if (active) setError(err instanceof Error ? err.message : 'Unable to load reports') })
@@ -111,7 +107,7 @@ function ReportsPage({ rehearsals, canCreate }: Props) {
       <div className="report-form">
         <label htmlFor="report-rehearsal">Rehearsal</label>
         <select id="report-rehearsal" value={rehearsalId}
-          onChange={e => { setRehearsalId(e.target.value); setFields({ ...emptyFields }); setSelectedReportId('') }}>
+          onChange={e => { setPreferredId(e.target.value); setFields({ ...emptyFields }); setSelectedReportId('') }}>
           {rehearsals.length === 0 && <option value="">No rehearsals scheduled</option>}
           {rehearsals.map(r => <option key={r.id} value={r.id}>
             {r.date} · {r.startTime}–{r.endTime} · {r.scene}
