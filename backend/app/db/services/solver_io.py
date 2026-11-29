@@ -23,6 +23,9 @@ class SolverInput(TypedDict):
     scenes: dict[str, list[str]]  # scene label -> actors in that scene
     time_slots: list[str]
     availability: dict[str, dict[str, bool]]  # actor -> slot -> free
+    scene_minutes: dict[str, int | None]  # unknown duration is unrestricted
+    slot_details: dict[str, dict[str, str | None]]  # date, times and room
+    soft_availability: dict[str, dict[str, bool]]  # preferences, not hard blocks
     # lookups to map the solver's answer back to rows
     actor_ids: dict[str, uuid.UUID]
     scene_ids: dict[str, uuid.UUID]
@@ -79,28 +82,43 @@ def read_constraints(session: Session, production_id: uuid.UUID) -> SolverInput:
     scenes, cast = _scene_cast(session, production_id)
     actors = sorted({m for members in cast.values() for m in members}, key=str)
 
-    # only hard conflicts block a slot; soft ones are ignored for now
     hard = defaultdict(list)
-    for c in session.scalars(
-        select(Conflict).where(Conflict.member_id.in_(actors), Conflict.is_hard)
-    ):
-        hard[c.member_id].append(c)
+    soft = defaultdict(list)
+    if actors:
+        for conflict in session.scalars(
+            select(Conflict).where(Conflict.member_id.in_(actors))
+        ):
+            (hard if conflict.is_hard else soft)[conflict.member_id].append(conflict)
+
+    def is_free(conflicts, slot):
+        return not any(
+            c.conflict_date == slot.slot_date
+            and c.start_time < slot.end_time
+            and slot.start_time < c.end_time
+            for c in conflicts
+        )
 
     return {
         "actors": [str(a) for a in actors],
         "scenes": {label: [str(m) for m in cast[label]] for label in scenes},
         "time_slots": list(slots),
         "availability": {
-            str(a): {
-                label: not any(
-                    c.conflict_date == s.slot_date
-                    and c.start_time < s.end_time
-                    and s.start_time < c.end_time
-                    for c in hard[a]
-                )
-                for label, s in slots.items()
-            }
+            str(a): {label: is_free(hard[a], slot) for label, slot in slots.items()}
             for a in actors
+        },
+        "soft_availability": {
+            str(a): {label: is_free(soft[a], slot) for label, slot in slots.items()}
+            for a in actors
+        },
+        "scene_minutes": {label: scene.est_minutes for label, scene in scenes.items()},
+        "slot_details": {
+            label: {
+                "date": slot.slot_date.isoformat(),
+                "start_time": slot.start_time.isoformat(),
+                "end_time": slot.end_time.isoformat(),
+                "room": slot.room,
+            }
+            for label, slot in slots.items()
         },
         "actor_ids": {str(a): a for a in actors},
         "scene_ids": {label: s.id for label, s in scenes.items()},

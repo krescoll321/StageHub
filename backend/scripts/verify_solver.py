@@ -1,4 +1,10 @@
-"""Run the solver end to end on the seeded production (run seed.py first). Everything is rolled back."""
+
+"""Verify the solver end to end using seeded data.
+
+The test writes temporary rehearsals and rolls back all changes.
+Existing rehearsals are preserved.
+"""
+
 import sys
 from pathlib import Path
 
@@ -20,6 +26,7 @@ from app.db.session import engine
 from app.solver.scheduler import solve_schedule
 from seed import NAME, SEASON
 
+
 failures = 0
 
 
@@ -34,81 +41,184 @@ def fail(label):
 
 
 def check(label, condition):
-    ok(label) if condition else fail(label)
+    if condition:
+        ok(label)
+    else:
+        fail(label)
 
 
 def count(session, model, *where):
-    return session.scalar(select(func.count()).select_from(model).where(*where))
+    return session.scalar(
+        select(func.count()).select_from(model).where(*where)
+    )
 
 
 def run_checks(session):
     production = session.scalar(
-        select(Production).where(Production.name == NAME, Production.season == SEASON)
+        select(Production).where(
+            Production.name == NAME,
+            Production.season == SEASON,
+        )
     )
+
     if production is None:
         fail("seeded production not found, run scripts/seed.py first")
-        return
-    pid = production.id
+        return None
 
+    pid = production.id
     data = read_constraints(session, pid)
+
     check(
         "constraints: 3 scenes, 4 actors, 6 slots",
-        (len(data["scenes"]), len(data["actors"]), len(data["time_slots"])) == (3, 4, 6),
+        (
+            len(data["scenes"]),
+            len(data["actors"]),
+            len(data["time_slots"]),
+        ) == (3, 4, 6),
     )
-    check("every actor has a flag for every slot", all(len(v) == 6 for v in data["availability"].values()))
+
+    check(
+        "every actor has a flag for every slot",
+        all(
+            len(slots) == 6
+            for slots in data["availability"].values()
+        ),
+    )
 
     names = dict(
         session.execute(
-            select(ProductionMember.id, User.full_name).join(User, User.id == ProductionMember.user_id)
+            select(ProductionMember.id, User.full_name)
+            .join(User, User.id == ProductionMember.user_id)
         ).all()
     )
-    free = {names[data["actor_ids"][a]]: slots for a, slots in data["availability"].items()}
-    p1, p2 = free["Test Performer 1"], free["Test Performer 2"]
+
+    free = {
+        names[data["actor_ids"][actor]]: slots
+        for actor, slots in data["availability"].items()
+    }
+
+    p1 = free["Test Performer 1"]
+    p2 = free["Test Performer 2"]
+
     check(
         "hard conflict blocks the overlapping slots",
-        not p1["2026-10-05 18:00-19:00"] and not p1["2026-10-05 19:00-20:00"] and p1["2026-10-06 18:00-19:00"],
+        not p1["2026-10-05 18:00-19:00"]
+        and not p1["2026-10-05 19:00-20:00"]
+        and p1["2026-10-06 18:00-19:00"],
     )
+
     check(
         "a conflict ending at 19:00 does not block the 19:00 slot",
-        not p2["2026-10-06 18:00-19:00"] and p2["2026-10-06 19:00-20:00"],
+        not p2["2026-10-06 18:00-19:00"]
+        and p2["2026-10-06 19:00-20:00"],
     )
 
     assignments = solve_schedule(data)
-    check("every scene is placed once", sorted(a.scene for a in assignments) == ["1.1", "1.2", "2.1"])
-    check("no two scenes share a slot", len({a.slot for a in assignments}) == 3)
+
     check(
-        "nobody is placed on a conflict",
-        all(data["availability"][actor][a.slot] for a in assignments for actor in data["scenes"][a.scene]),
+        "every scene is placed once",
+        sorted(a.scene for a in assignments)
+        == ["1.1", "1.2", "2.1"],
     )
 
-    before = count(session, Rehearsal, Rehearsal.production_id == pid)
+    check(
+        "no two scenes share a slot",
+        len({a.slot for a in assignments}) == 3,
+    )
+
+    check(
+        "nobody is placed on a conflict",
+        all(
+            data["availability"][actor][a.slot]
+            for a in assignments
+            for actor in data["scenes"][a.scene]
+        ),
+    )
+
+    # Save the IDs of rehearsals that already exist.
+    existing_ids = set(
+        session.scalars(
+            select(Rehearsal.id).where(
+                Rehearsal.production_id == pid
+            )
+        )
+    )
+
+    before = len(existing_ids)
+
+    # Write new rehearsals temporarily.
     write_schedule(session, pid, assignments)
     session.flush()
-    solver_rehearsals = Rehearsal.production_id == pid, Rehearsal.origin == "solver"
-    check("three solver rehearsals written", count(session, Rehearsal, *solver_rehearsals) == 3)
+
+    # Identify only rehearsals created by this test.
+    current_ids = set(
+        session.scalars(
+            select(Rehearsal.id).where(
+                Rehearsal.production_id == pid
+            )
+        )
+    )
+
+    new_ids = current_ids - existing_ids
+
+    check(
+        "three solver rehearsals written",
+        len(new_ids) == 3,
+    )
+
     check(
         "each rehearsal has one scene",
-        count(session, RehearsalScene, RehearsalScene.rehearsal_id.in_(select(Rehearsal.id).where(*solver_rehearsals))) == 3,
+        len(new_ids) == 3
+        and count(
+            session,
+            RehearsalScene,
+            RehearsalScene.rehearsal_id.in_(new_ids),
+        ) == 3
+        and all(
+            count(
+                session,
+                RehearsalScene,
+                RehearsalScene.rehearsal_id == rehearsal_id,
+            ) == 1
+            for rehearsal_id in new_ids
+        ),
     )
+
     check(
         "each cast member is called at the slot start",
-        count(session, RehearsalCall, RehearsalCall.rehearsal_id.in_(select(Rehearsal.id).where(*solver_rehearsals))) == 6
+        len(new_ids) == 3
         and count(
             session,
             RehearsalCall,
-            RehearsalCall.rehearsal_id.in_(select(Rehearsal.id).where(*solver_rehearsals)),
+            RehearsalCall.rehearsal_id.in_(new_ids),
+        ) == 6
+        and count(
+            session,
+            RehearsalCall,
+            RehearsalCall.rehearsal_id.in_(new_ids),
             RehearsalCall.call_time
-            != select(Rehearsal.start_time).where(Rehearsal.id == RehearsalCall.rehearsal_id).scalar_subquery(),
-        )
-        == 0,
+            != select(Rehearsal.start_time)
+            .where(
+                Rehearsal.id == RehearsalCall.rehearsal_id
+            )
+            .scalar_subquery(),
+        ) == 0,
     )
+
     return pid, before
 
 
 def main():
+    result = None
+
     with engine.connect() as conn:
         outer = conn.begin()
-        session = Session(bind=conn, join_transaction_mode="create_savepoint")
+
+        session = Session(
+            bind=conn,
+            join_transaction_mode="create_savepoint",
+        )
+
         try:
             result = run_checks(session)
         finally:
@@ -117,12 +227,21 @@ def main():
 
     if result:
         pid, before = result
+
         with Session(engine) as session:
-            check("nothing left behind after rollback", count(session, Rehearsal, Rehearsal.production_id == pid) == before)
+            check(
+                "nothing left behind after rollback",
+                count(
+                    session,
+                    Rehearsal,
+                    Rehearsal.production_id == pid,
+                ) == before,
+            )
 
     if failures:
         print(f"{failures} check(s) failed")
         sys.exit(1)
+
     print("All checks passed")
 
 
