@@ -1,5 +1,4 @@
-
-import { useEffect, useState } from 'react'
+import { useRef, useState } from 'react'
 import { api } from '../api'
 import type { RehearsalScene } from '../data/rehearsalData'
 import type { RosterMember, RosterEligibleMember } from '../types/roster'
@@ -30,39 +29,25 @@ function RosterPage({
   const [membersError, setMembersError] = useState('')
   const [saving, setSaving] = useState(false)
 
-  useEffect(() => {
-    if (!canEdit) return
+  const requestId = useRef(0)
 
-    let active = true
-
+  async function loadMembers() {
+    const id = ++requestId.current
     setLoadingMembers(true)
     setMembersError('')
+    setEligibleMembers([])
 
-    api<RosterEligibleMember[]>('/roster/members')
-      .then(members => {
-        if (active) {
-          setEligibleMembers(members)
-        }
-      })
-      .catch(error => {
-        if (active) {
-          setMembersError(
-            error instanceof Error
-              ? error.message
-              : 'Could not load performers.'
-          )
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setLoadingMembers(false)
-        }
-      })
-
-    return () => {
-      active = false
+    try {
+      const members = await api<RosterEligibleMember[]>('/roster/members')
+      if (id === requestId.current) setEligibleMembers(members)
+    } catch (error) {
+      if (id === requestId.current) {
+        setMembersError(error instanceof Error ? error.message : 'Could not load performers.')
+      }
+    } finally {
+      if (id === requestId.current) setLoadingMembers(false)
     }
-  }, [canEdit])
+  }
 
   const filteredRoster = roster.filter(member => {
     const query = search.trim().toLowerCase()
@@ -74,6 +59,9 @@ function RosterPage({
   })
 
   function resetForm() {
+    requestId.current++
+    setLoadingMembers(false)
+    setMembersError('')
     setEditingId(null)
     setMemberId('')
     setCharacter('')
@@ -87,6 +75,7 @@ function RosterPage({
     setCharacter(member.character)
     setSceneIds([...member.sceneIds])
     setShowForm(true)
+    void loadMembers()
   }
 
   function toggleScene(sceneId: string) {
@@ -195,6 +184,7 @@ function RosterPage({
             onClick={() => {
               resetForm()
               setShowForm(true)
+              void loadMembers()
             }}
           >
             + Add Cast Member
