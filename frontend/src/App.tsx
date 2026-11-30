@@ -7,6 +7,7 @@ import ScheduleManagementPage from './pages/ScheduleManagementPage'
 import RosterPage from './pages/RosterPage'
 import AttendancePage from './pages/AttendancePage'
 import ReportsPage from './pages/ReportsPage'
+import RemindersPage from './pages/RemindersPage'
 import LoginPage from './pages/LoginPage'
 import UserManagementPage from './pages/UserManagementPage'
 import { api, login } from './api'
@@ -26,6 +27,7 @@ const pagePermissions: Record<string, Permission> = {
   Roster: 'roster.view',
   Attendance: 'attendance.view',
   Reports: 'reports.view',
+  Reminders: 'schedule.edit',
   'User Management': 'users.manage'
 }
 
@@ -103,6 +105,25 @@ function App() {
 
   function deleteRehearsal(rehearsalId: string) {
     return save(() => api(`/rehearsals/${rehearsalId}`, 'DELETE'))
+  }
+
+  async function generateSchedule(): Promise<boolean> {
+    try {
+      const result = await api<{
+        partial: boolean
+        unscheduled_scenes: string[]
+      }>('/schedule/generate', 'POST')
+      setSession(await loadSession())
+      if (result.partial) {
+        alert(`Partial schedule created. Unscheduled scenes: ${result.unscheduled_scenes.join(', ')}`)
+      } else {
+        alert('Schedule generated successfully!')
+      }
+      return true
+    } catch (error) {
+      showError(error)
+      return false
+    }
   }
 
   function updateUsers(updatedUsers: StageHubUser[]) {
@@ -203,6 +224,7 @@ function App() {
             onAddRehearsal={addRehearsal}
             onUpdateRehearsal={updateRehearsal}
             onDeleteRehearsal={deleteRehearsal}
+            onGenerateSchedule={generateSchedule}
           />
         ) : visiblePage === 'Roster' ? (
           <RosterPage
@@ -212,9 +234,17 @@ function App() {
             canEdit={currentUser.permissions.includes('roster.edit')}
           />
         ) : visiblePage === 'Attendance' ? (
-          <AttendancePage rehearsalScenes={scenes} />
+          <AttendancePage
+            rehearsals={rehearsals}
+            canEdit={currentUser.permissions.includes('attendance.edit')}
+          />
         ) : visiblePage === 'Reports' ? (
-          <ReportsPage />
+          <ReportsPage
+            rehearsals={rehearsals}
+            canCreate={currentUser.permissions.includes('reports.create')}
+          />
+        ) : visiblePage === 'Reminders' ? (
+          <RemindersPage rehearsals={rehearsals} />
         ) : visiblePage === 'User Management' ? (
           <UserManagementPage
             users={users}

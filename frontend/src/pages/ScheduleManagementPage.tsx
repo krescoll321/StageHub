@@ -17,6 +17,7 @@ type ScheduleManagementProps = {
   onAddRehearsal: (rehearsal: ScheduledRehearsal) => Promise<boolean>
   onUpdateRehearsal: (rehearsal: ScheduledRehearsal) => Promise<boolean>
   onDeleteRehearsal: (id: string) => Promise<boolean>
+  onGenerateSchedule: () => Promise<boolean>
 }
 
 const timeSlots = [
@@ -53,8 +54,10 @@ function ScheduleManagementPage({
   performerConflicts,
   onAddRehearsal,
   onUpdateRehearsal,
-  onDeleteRehearsal
+  onDeleteRehearsal,
+  onGenerateSchedule
 }: ScheduleManagementProps) {
+  const [generating, setGenerating] = useState(false)
   const [selectedAct, setSelectedAct] = useState(1)
   const [selectedScene, setSelectedScene] = useState('Scene 1')
   const [rehearsalDate, setRehearsalDate] = useState('')
@@ -247,6 +250,17 @@ function ScheduleManagementPage({
     }
   }
 
+  async function generateAutomatically() {
+    if (rehearsals.length > 0 || generating) return
+    if (!window.confirm('Generate a rehearsal schedule automatically? This saves to the database.')) return
+    setGenerating(true)
+    try {
+      await onGenerateSchedule()
+    } finally {
+      setGenerating(false)
+    }
+  }
+
   return (
     <div className="management-page">
       <div className="page-header">
@@ -257,6 +271,21 @@ function ScheduleManagementPage({
             and manage existing schedules.
           </p>
         </div>
+      </div>
+
+      <div className="management-panel" style={{ marginBottom: '1rem' }}>
+        <h2>Automatic Scheduling</h2>
+        <p>Generate rehearsals with OR-Tools using scene durations, actor availability, and room conflicts.</p>
+        <button
+          type="button"
+          onClick={generateAutomatically}
+          disabled={generating || rehearsals.length > 0}
+        >
+          {generating ? 'Generating...' : 'Generate Schedule'}
+        </button>
+        {rehearsals.length > 0 && (
+          <p>Automatic generation is disabled because rehearsals already exist. Existing schedules are protected.</p>
+        )}
       </div>
 
       <div className="management-stats">
