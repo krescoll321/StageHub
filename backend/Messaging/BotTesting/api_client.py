@@ -1,7 +1,10 @@
 import os
 import httpx
 
+# API client for interacting with the StageHub backend
 class StageHubAPI:
+    
+    # Initialize the API client with the base URL and authentication credentials
     def __init__(self):
         self.base_url = os.getenv("STAGEHUB_API_URL", "http://127.0.0.1:8000")
         self.email = os.environ["STAGEHUB_BOT_EMAIL"]
@@ -9,6 +12,7 @@ class StageHubAPI:
         self.client = httpx.AsyncClient(base_url=self.base_url, timeout=10.0)
         self._auth_cookie: str | None = None
 
+    # Log in to the API
     async def login(self):
         resp = await self.client.post(
             "/api/auth/login",
@@ -19,6 +23,7 @@ class StageHubAPI:
         if not self._auth_cookie:
             raise RuntimeError("Login succeeded, but no fastapiusersauth cookie was returned.")
 
+    # Make a GET request to the API
     async def _get(self, path: str):
         if not self._auth_cookie:
             await self.login()
@@ -31,6 +36,27 @@ class StageHubAPI:
         resp.raise_for_status()
         return resp.json()
 
+    # Make a POST request to the API
+    async def _post(self, path: str, json: dict):
+        if not self._auth_cookie:
+            await self.login()
+        headers = {"Cookie": f"fastapiusersauth={self._auth_cookie}"}
+        resp = await self.client.post(path, json=json, headers=headers)
+        if resp.status_code == 401:
+            await self.login()
+            headers = {"Cookie": f"fastapiusersauth={self._auth_cookie}"}
+            resp = await self.client.post(path, json=json, headers=headers)
+        resp.raise_for_status()
+        return resp.json()
+
+    # Calls the POST request to the API for linking to the messager
+    async def link_messaging(self, email: str, messaging_id: int) -> dict:
+        return await self._post(
+            "/api/messaging/link",
+            json={"email": email, "messagingId": messaging_id},
+        )
+
+    # GET requests to the API
     async def get_rehearsals(self) -> list[dict]:
         return await self._get("/api/rehearsals")
 

@@ -176,6 +176,17 @@ class RehearsalOut(SceneOut):
     endTime: str
 
 
+class MessagingLinkIn(BaseModel):
+    email: str
+    messagingId: int
+
+
+class MessagingLinkOut(BaseModel):
+    email: str
+    name: str
+    messagingId: int
+
+
 def hhmm(t: dt.time) -> str:
     return t.strftime("%H:%M")
 
@@ -833,6 +844,34 @@ async def generate_schedule(ctx: Ctx = Depends(require("schedule.edit"))):
             for assignment in assignments
         ],
     }
+
+# Link a user to a messaging ID 
+@api.post("/messaging/link", response_model=MessagingLinkOut)
+async def link_messaging(
+    body: MessagingLinkIn, ctx: Ctx = Depends(require("attendance.edit"))
+):
+    s, pid = ctx.session, ctx.production_id
+    wanted = body.email.strip().lower()
+    rows = await production_users(s, pid)
+    user = next((u for u, _ in rows if u.email.lower() == wanted), None)
+    if user is None:
+        raise HTTPException(404, f"No user found with email '{body.email}'.")
+
+    # If this messaging_id was previously linked to another account, unlink it first
+    previous = await s.scalar(
+        select(User).where(User.messaging_id == body.messagingId, User.id != user.id)
+    )
+    if previous is not None:
+        previous.messaging_id = None
+        await s.flush()
+
+    user.messaging_id = body.messagingId
+    await s.commit()
+    return MessagingLinkOut(
+        email=user.email,
+        name=user.full_name or user.email,
+        messagingId=user.messaging_id,
+    )
 
 
 app = FastAPI(title="Stage Hub")

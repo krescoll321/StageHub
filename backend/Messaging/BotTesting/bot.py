@@ -1,5 +1,7 @@
-from datetime import datetime
 import os
+import httpx
+
+from datetime import datetime
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -15,17 +17,36 @@ api = StageHubAPI()
 '''
     Command handler functions for the Telegram bot
 '''
+# Handles the /start command
 async def start_command(update, context):
-    print(update)
-    await update.message.reply_text("Hello from Python!")
+    if not context.args:
+        await update.message.reply_text(
+            "Welcome to StageHub! To link your account, send:\n"
+            "/start your.email@stagehub.com"
+        )
+        return
 
-    #Logs the user information in the DBs
-    user = update.effective_user
-    print(f"User {user.username} (ID: {user.id}, First Name: {user.first_name}, Last Name: {user.last_name}) started the bot.")
+    email = context.args[0].strip()
+    chat_id = update.effective_chat.id
 
+    try:
+        linked = await api.link_messaging(email, chat_id)
+        await update.message.reply_text(
+            f"Linked! Your Telegram is now connected to {linked['name']} ({linked['email']})."
+        )
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code == 404:
+            await update.message.reply_text(
+                f"I couldn't find a StageHub account for {email}. Double-check the email and try again."
+            )
+        else:
+            await update.message.reply_text("Something went wrong linking your account.")
+
+# Handles the /help command
 async def help_command(update, context):
     await update.message.reply_text("This is a help message. Use /start to start the bot.")
 
+# Handles the /nextRehearsal command
 async def nextRehearsal(update, context):
     rehearsals = await api.get_rehearsals()
     now = datetime.now()

@@ -44,7 +44,8 @@ class User(SQLAlchemyBaseUserTableUUID, TimestampMixin, Base):
     phone: Mapped[str | None]
     pronouns: Mapped[str | None]
     full_name: Mapped[str | None]
-    messaging_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
+    email: Mapped[str | None]
+    messaging_id: Mapped[int | None] = mapped_column(BigInteger, unique=True) # Unique ID for the user in the messaging system
 
 
 class PersonSensitive(TimestampMixin, Base):
