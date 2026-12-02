@@ -1,4 +1,5 @@
 import os
+import uuid
 import httpx
 
 # API client for interacting with the StageHub backend
@@ -59,6 +60,9 @@ class StageHubAPI:
     # GET requests to the API
     async def get_rehearsals(self) -> list[dict]:
         return await self._get("/api/rehearsals")
+
+    async def get_rehearsal_attendance(self, rehearsal_id: uuid.UUID) -> list[dict]:
+        return await self._get(f"/api/rehearsals/{rehearsal_id}/attendance")
 
     async def get_conflicts(self) -> list[dict]:
         return await self._get("/api/conflicts")

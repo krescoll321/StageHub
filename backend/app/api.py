@@ -167,6 +167,7 @@ class AttendanceOut(BaseModel):
     performer: str
     character: str
     status: str
+    messagingId: int | None = None
 
 
 class RehearsalOut(SceneOut):
@@ -587,12 +588,19 @@ async def get_attendance(
         )
     )
     statuses = dict(rows.all())
+    msg_rows = await s.execute(
+        select(ProductionMember.id, User.messaging_id)
+        .join(User, User.id == ProductionMember.user_id)
+        .where(ProductionMember.production_id == pid)
+    )
+    messaging_ids = dict(msg_rows.all())
     return [
         AttendanceOut(
             memberId=str(member_id),
             performer=name,
             character=character,
             status=statuses.get(member_id, "not_marked"),
+            messagingId=messaging_ids.get(member_id),
         )
         for member_id, name, character in cast
     ]

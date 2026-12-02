@@ -1,4 +1,5 @@
 import os
+import uuid
 import httpx
 
 from datetime import datetime
@@ -123,14 +124,61 @@ async def handle_message(update, context):
     message_text = f"Hello {user.first_name}! You said: {update.message.text}"
     await update.message.reply_text(message_text)
 
-#Sends a message to a list of people via Telegram who are late for rehearsal.
-async def send_late_rehearsal_notifications(rehearsal):
-    #Sends a message to a list of Telegram users by their usernames.
-    usernames = ["user1", "user2", "user3"]  # Replace with call to get the actual usernames of users who are late for rehearsal
-    message_text = "You are late for rehearsal! Please inform the director immediately."
+# Handles the /help command
+async def help_command(update, context):
+    await update.message.reply_text(
+        "Here are the available commands:\n"
+        "/start - Start the bot\n"
+        "/help - Show this help message\n"
+        "/rehearsal - Get information about the next rehearsal"
+    )
 
-    for username in usernames:
-        await send_telegram_message_with_username(username, message_text)
+# Handles the /nextRehearsal command
+async def nextRehearsal(update, context):
+    await update.message.reply_text("Here is the information about the next rehearsal.")
+
+# Handles the /notify_late command
+async def notify_late_command(update, context):
+    """Find the next rehearsal and message everyone marked 'late'."""
+    rehearsals = await api.get_rehearsals()
+    if not rehearsals:
+        await update.message.reply_text("No rehearsals found.")
+        return
+
+    # Use the first/next rehearsal (or pass a rehearsal ID after /notify_late)
+    rehearsal = rehearsals[0]
+    sent, skipped = await send_late_rehearsal_notifications(context.bot, rehearsal)
+
+    reply = f"Checked {rehearsal['scene']} ({rehearsal['date']}): sent {sent} late notification(s)."
+    if skipped:
+        reply += f"\nNot linked to Telegram yet: {', '.join(skipped)}"
+    await update.message.reply_text(reply)
+
+# Sends notifications to users who are late for a specific rehearsal
+async def send_late_rehearsal_notifications(bot, rehearsal: dict) -> tuple[int, list[str]]:
+    """Notify every performer marked 'late' for this rehearsal. Returns (sent_count, skipped_names)."""
+    attendance = await api.get_rehearsal_attendance(uuid.UUID(rehearsal["id"]))
+    sent = 0
+    skipped = []
+
+    for person in attendance:
+        if person["status"] != "late":
+            continue
+
+        chat_id = person.get("messagingId")
+        if not chat_id:
+            skipped.append(person["performer"])
+            continue
+
+        message_text = (
+            f"Hi {person['performer']} — you are marked late for "
+            f"{rehearsal['scene']} ({rehearsal['date']} at {rehearsal['startTime']}). "
+            "Please check in with the stage manager!"
+        )
+        await bot.send_message(chat_id=chat_id, text=message_text)
+        sent += 1
+
+    return sent, skipped
 
 #Checks the time and send notifications if users are late for rehearsal.
 async def check_late_rehearsal_notifications(rehearsal):
@@ -156,6 +204,7 @@ def main():
     app.add_handler(CommandHandler("start", start_command))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("rehearsal", nextRehearsal))
+    app.add_handler(CommandHandler("notify_late", notify_late_command))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     app.run_polling()
 
