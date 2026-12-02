@@ -1,15 +1,27 @@
 from datetime import datetime
 import os
+import sys
 from pathlib import Path
 from dotenv import load_dotenv
 
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, filters, ContextTypes
 
-load_dotenv("backend/Messaging/BotTesting/.env")
+_BOT_DIR = Path(__file__).resolve().parent
+load_dotenv(_BOT_DIR / ".env")
+load_dotenv(_BOT_DIR.parents[2] / ".env")
+if str(_BOT_DIR) not in sys.path:
+    sys.path.insert(0, str(_BOT_DIR))
 
 from api_client import StageHubAPI
 
-api = StageHubAPI()
+_api: StageHubAPI | None = None
+
+
+def get_api() -> StageHubAPI:
+    global _api
+    if _api is None:
+        _api = StageHubAPI()
+    return _api
 
 
 '''
@@ -27,7 +39,7 @@ async def help_command(update, context):
     await update.message.reply_text("This is a help message. Use /start to start the bot.")
 
 async def nextRehearsal(update, context):
-    rehearsals = await api.get_rehearsals()
+    rehearsals = await get_api().get_rehearsals()
     now = datetime.now()
 
     upcoming = []

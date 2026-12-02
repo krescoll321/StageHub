@@ -26,7 +26,7 @@ function RosterPage({
   const [showForm, setShowForm] = useState(false)
 
   const [eligibleMembers, setEligibleMembers] = useState<RosterEligibleMember[]>([])
-  const [loadingMembers, setLoadingMembers] = useState(false)
+  const [loadingMembers, setLoadingMembers] = useState(canEdit)
   const [membersError, setMembersError] = useState('')
   const [saving, setSaving] = useState(false)
 
@@ -35,13 +35,11 @@ function RosterPage({
 
     let active = true
 
-    setLoadingMembers(true)
-    setMembersError('')
-
     api<RosterEligibleMember[]>('/roster/members')
       .then(members => {
         if (active) {
           setEligibleMembers(members)
+          setMembersError('')
         }
       })
       .catch(error => {
