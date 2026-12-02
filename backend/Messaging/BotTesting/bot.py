@@ -7,6 +7,10 @@ from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, fil
 
 load_dotenv("backend/Messaging/BotTesting/.env")
 
+from api_client import StageHubAPI
+
+api = StageHubAPI()
+
 
 '''
     Command handler functions for the Telegram bot
@@ -23,9 +27,28 @@ async def help_command(update, context):
     await update.message.reply_text("This is a help message. Use /start to start the bot.")
 
 async def nextRehearsal(update, context):
-    # Placeholder for the actual rehearsal information retrieval
-    rehearsal_info = "Your next rehearsal is on Friday at 6 PM."
-    await update.message.reply_text(rehearsal_info)
+    rehearsals = await api.get_rehearsals()
+    now = datetime.now()
+
+    upcoming = []
+    for r in rehearsals:
+        start_dt = datetime.fromisoformat(f"{r['date']}T{r['startTime']}")
+        if start_dt >= now:
+            upcoming.append((start_dt, r))
+
+    if not upcoming:
+        await update.message.reply_text("No upcoming rehearsals are scheduled.")
+        return
+
+    upcoming.sort(key=lambda item: item[0])
+    _, nxt = upcoming[0]
+    cast_list = ", ".join(c["performer"] for c in nxt["cast"]) or "TBD"
+
+    await update.message.reply_text(
+        f"Next rehearsal: {nxt['scene']}\n"
+        f"Date: {nxt['date']} ({nxt['startTime']}–{nxt['endTime']})\n"
+        f"Cast: {cast_list}"
+    )
 
 
 '''

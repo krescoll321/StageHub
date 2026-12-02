@@ -4,6 +4,7 @@ from datetime import date, datetime, time
 from fastapi_users_db_sqlalchemy import SQLAlchemyBaseUserTableUUID
 from sqlalchemy import (
     ARRAY,
+    BigInteger,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -43,6 +44,7 @@ class User(SQLAlchemyBaseUserTableUUID, TimestampMixin, Base):
     phone: Mapped[str | None]
     pronouns: Mapped[str | None]
     full_name: Mapped[str | None]
+    messaging_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
 
 
 class PersonSensitive(TimestampMixin, Base):
