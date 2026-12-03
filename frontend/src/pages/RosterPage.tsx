@@ -1,13 +1,13 @@
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { api } from '../api'
 import type { RehearsalScene } from '../data/rehearsalData'
-import type { RosterMember } from '../types/roster'
+import type { RosterMember, RosterEligibleMember } from '../types/roster'
 import '../styles/Roster.css'
 
 type RosterPageProps = {
   roster: RosterMember[]
   rehearsalScenes: RehearsalScene[]
-  // resolves to false when the server refused the change
   onRosterChange: (roster: RosterMember[]) => Promise<boolean>
   canEdit: boolean
 }
@@ -20,10 +20,47 @@ function RosterPage({
 }: RosterPageProps) {
   const [search, setSearch] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
-  const [performer, setPerformer] = useState('')
+  const [memberId, setMemberId] = useState('')
   const [character, setCharacter] = useState('')
   const [sceneIds, setSceneIds] = useState<string[]>([])
   const [showForm, setShowForm] = useState(false)
+
+  const [eligibleMembers, setEligibleMembers] = useState<RosterEligibleMember[]>([])
+  const [loadingMembers, setLoadingMembers] = useState(canEdit)
+  const [membersError, setMembersError] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (!canEdit) return
+
+    let active = true
+
+    api<RosterEligibleMember[]>('/roster/members')
+      .then(members => {
+        if (active) {
+          setEligibleMembers(members)
+          setMembersError('')
+        }
+      })
+      .catch(error => {
+        if (active) {
+          setMembersError(
+            error instanceof Error
+              ? error.message
+              : 'Could not load performers.'
+          )
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setLoadingMembers(false)
+        }
+      })
+
+    return () => {
+      active = false
+    }
+  }, [canEdit])
 
   const filteredRoster = roster.filter(member => {
     const query = search.trim().toLowerCase()
@@ -36,7 +73,7 @@ function RosterPage({
 
   function resetForm() {
     setEditingId(null)
-    setPerformer('')
+    setMemberId('')
     setCharacter('')
     setSceneIds([])
     setShowForm(false)
@@ -44,7 +81,7 @@ function RosterPage({
 
   function editMember(member: RosterMember) {
     setEditingId(member.id)
-    setPerformer(member.performer)
+    setMemberId(member.memberId)
     setCharacter(member.character)
     setSceneIds([...member.sceneIds])
     setShowForm(true)
@@ -59,13 +96,17 @@ function RosterPage({
   }
 
   async function saveMember() {
-    if (!canEdit) return
+    if (!canEdit || saving || loadingMembers || membersError) return
 
-    const cleanPerformer = performer.trim()
+    const selectedMember = eligibleMembers.find(
+      member => member.id === memberId
+    )
+
+    const cleanPerformer = selectedMember?.name ?? ''
     const cleanCharacter = character.trim()
 
-    if (!cleanPerformer || !cleanCharacter) {
-      alert('Please enter a performer and character.')
+    if (!selectedMember || !cleanCharacter) {
+      alert('Please select a performer and enter a character.')
       return
     }
 
@@ -76,7 +117,7 @@ function RosterPage({
 
     const duplicate = roster.some(member =>
       member.id !== editingId &&
-      member.performer.toLowerCase() === cleanPerformer.toLowerCase() &&
+      member.memberId === memberId &&
       member.character.toLowerCase() === cleanCharacter.toLowerCase()
     )
 
@@ -87,26 +128,33 @@ function RosterPage({
 
     const updatedMember: RosterMember = {
       id: editingId ?? crypto.randomUUID(),
+      memberId,
       performer: cleanPerformer,
       character: cleanCharacter,
-      sceneIds
+      sceneIds: [...sceneIds]
     }
 
-    const saved = await onRosterChange(
-      editingId
-        ? roster.map(member =>
-            member.id === editingId ? updatedMember : member
-          )
-        : [...roster, updatedMember]
-    )
+    const updatedRoster = editingId
+      ? roster.map(member =>
+          member.id === editingId ? updatedMember : member
+        )
+      : [...roster, updatedMember]
 
-    if (saved) {
-      resetForm()
+    setSaving(true)
+
+    try {
+      const saved = await onRosterChange(updatedRoster)
+
+      if (saved) {
+        resetForm()
+      }
+    } finally {
+      setSaving(false)
     }
   }
 
   async function deleteMember(member: RosterMember) {
-    if (!canEdit) return
+    if (!canEdit || saving) return
 
     const confirmed = window.confirm(
       `Remove ${member.performer} as ${member.character} from the roster?`
@@ -114,12 +162,18 @@ function RosterPage({
 
     if (!confirmed) return
 
-    const removed = await onRosterChange(
-      roster.filter(item => item.id !== member.id)
-    )
+    setSaving(true)
 
-    if (removed && editingId === member.id) {
-      resetForm()
+    try {
+      const removed = await onRosterChange(
+        roster.filter(item => item.id !== member.id)
+      )
+
+      if (removed && editingId === member.id) {
+        resetForm()
+      }
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -135,6 +189,7 @@ function RosterPage({
           <button
             type="button"
             className="roster-primary-button"
+            disabled={saving}
             onClick={() => {
               resetForm()
               setShowForm(true)
@@ -154,7 +209,7 @@ function RosterPage({
         <div className="roster-stat">
           <span>Unique Performers</span>
           <strong>
-            {new Set(roster.map(member => member.performer)).size}
+            {new Set(roster.map(member => member.memberId)).size}
           </strong>
         </div>
 
@@ -174,22 +229,41 @@ function RosterPage({
 
           <div className="roster-form-grid">
             <div className="roster-field">
-              <label htmlFor="roster-performer">Performer Name</label>
-              <input
+              <label htmlFor="roster-performer">Performer</label>
+
+              <select
                 id="roster-performer"
-                value={performer}
-                onChange={event => setPerformer(event.target.value)}
-                placeholder="Enter performer name"
-              />
+                value={memberId}
+                onChange={event => setMemberId(event.target.value)}
+                disabled={loadingMembers || saving || !!membersError}
+              >
+                <option value="">
+                  {loadingMembers
+                    ? 'Loading performers...'
+                    : 'Select a performer'}
+                </option>
+
+                {eligibleMembers.map(member => (
+                  <option key={member.id} value={member.id}>
+                    {member.name}
+                  </option>
+                ))}
+              </select>
+
+              {membersError && (
+                <p role="alert">{membersError}</p>
+              )}
             </div>
 
             <div className="roster-field">
               <label htmlFor="roster-character">Character</label>
+
               <input
                 id="roster-character"
                 value={character}
                 onChange={event => setCharacter(event.target.value)}
                 placeholder="Enter character name"
+                disabled={saving}
               />
             </div>
           </div>
@@ -205,7 +279,9 @@ function RosterPage({
                     type="checkbox"
                     checked={sceneIds.includes(scene.id)}
                     onChange={() => toggleScene(scene.id)}
+                    disabled={saving}
                   />
+
                   <span>
                     Act {scene.act} — {scene.scene}
                   </span>
@@ -219,14 +295,20 @@ function RosterPage({
               type="button"
               className="roster-primary-button"
               onClick={saveMember}
+              disabled={saving || loadingMembers || !!membersError}
             >
-              {editingId ? 'Save Changes' : 'Add Cast Member'}
+              {saving
+                ? 'Saving...'
+                : editingId
+                  ? 'Save Changes'
+                  : 'Add Cast Member'}
             </button>
 
             <button
               type="button"
               className="roster-secondary-button"
               onClick={resetForm}
+              disabled={saving}
             >
               Cancel
             </button>
@@ -299,6 +381,7 @@ function RosterPage({
                         <div className="roster-row-actions">
                           <button
                             type="button"
+                            disabled={saving}
                             onClick={() => editMember(member)}
                           >
                             Edit
@@ -307,6 +390,7 @@ function RosterPage({
                           <button
                             type="button"
                             className="roster-delete-button"
+                            disabled={saving}
                             onClick={() => deleteMember(member)}
                           >
                             Delete

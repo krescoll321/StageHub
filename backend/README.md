@@ -20,7 +20,7 @@ uvicorn app.api:app --reload
 
 In Git Bash, activate with `source .venv/Scripts/activate` instead. `docker compose down -v` wipes the database.
 
-`seed.py` loads the demo show the frontend used to hard-code. Every account has the password `demo123`: `admin@`, `manager@`, `performer@` (Test Performer 1) and `performer2@` to `performer4@stagehub.com`. Interactive docs are at http://localhost:8000/docs. The frontend's dev server proxies `/api` to port 8000, so run both.
+`seed.py` loads the demo show the frontend used to hard-code (pass `--reset` to wipe and re-seed the demo production). Every account has the password `demo123`: `admin@`, `manager@`, `performer@` (Test Performer 1) and `performer2@` to `performer4@stagehub.com`. Interactive docs are at http://localhost:8000/docs. The frontend's dev server proxies `/api` to port 8000, so run both.
 
 ## API
 
@@ -30,9 +30,15 @@ Login is `POST /api/auth/login` (form fields `username` and `password`), which s
 |---|---|
 | `GET /api/me`, `/api/scenes`, `/api/conflicts` | any member |
 | `GET /api/roster` | `roster.view` |
-| `PUT /api/roster` (replaces the whole list) | `roster.edit` |
+| `GET /api/roster/members`, `PUT /api/roster` (replaces the whole list) | `roster.edit` |
 | `GET /api/rehearsals` | `schedule.view` |
 | `POST /api/rehearsals`, `PUT` and `DELETE /api/rehearsals/{id}` | `schedule.edit` |
+| `POST /api/schedule/generate`, `DELETE /api/schedule/solver` | `schedule.edit` |
+| `GET /api/rehearsals/{id}/reminders/preview` | `schedule.edit` |
+| `GET /api/rehearsals/{id}/attendance` | `attendance.view` |
+| `PUT /api/rehearsals/{id}/attendance/{member_id}` | `attendance.edit` |
+| `GET /api/reports` | `reports.view` |
+| `POST /api/rehearsals/{id}/reports` | `reports.create` |
 | `GET /api/users`, `PATCH /api/users/{id}` | `users.manage` |
 
 The UI's roles map onto the database like this: Administrator is `users.is_superuser`, Stage Manager is `stage_manager`, Designer is `production_team` or `crew`, Performer is `cast`. A user gets their role's default permissions unless `production_members.permissions` holds an override. The defaults live in `app/api.py` and `frontend/src/types/permissions.ts`; change both together.

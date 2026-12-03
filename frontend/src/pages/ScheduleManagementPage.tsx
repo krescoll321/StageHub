@@ -18,6 +18,7 @@ type ScheduleManagementProps = {
   onUpdateRehearsal: (rehearsal: ScheduledRehearsal) => Promise<boolean>
   onDeleteRehearsal: (id: string) => Promise<boolean>
   onGenerateSchedule: () => Promise<boolean>
+  onClearSolverSchedule: () => Promise<boolean>
 }
 
 const timeSlots = [
@@ -55,9 +56,11 @@ function ScheduleManagementPage({
   onAddRehearsal,
   onUpdateRehearsal,
   onDeleteRehearsal,
-  onGenerateSchedule
+  onGenerateSchedule,
+  onClearSolverSchedule
 }: ScheduleManagementProps) {
   const [generating, setGenerating] = useState(false)
+  const [clearingSolver, setClearingSolver] = useState(false)
   const [selectedAct, setSelectedAct] = useState(1)
   const [selectedScene, setSelectedScene] = useState('Scene 1')
   const [rehearsalDate, setRehearsalDate] = useState('')
@@ -251,7 +254,7 @@ function ScheduleManagementPage({
   }
 
   async function generateAutomatically() {
-    if (rehearsals.length > 0 || generating) return
+    if (rehearsals.length > 0 || generating || clearingSolver) return
     if (!window.confirm('Generate a rehearsal schedule automatically? This saves to the database.')) return
     setGenerating(true)
     try {
@@ -260,6 +263,19 @@ function ScheduleManagementPage({
       setGenerating(false)
     }
   }
+
+  async function clearSolver() {
+    if (generating || clearingSolver) return
+    if (!window.confirm('Clear solver-generated rehearsals without attendance or reports?')) return
+    setClearingSolver(true)
+    try {
+      await onClearSolverSchedule()
+    } finally {
+      setClearingSolver(false)
+    }
+  }
+
+  const hasSolverRehearsals = rehearsals.some(r => r.origin === 'solver')
 
   return (
     <div className="management-page">
@@ -276,13 +292,25 @@ function ScheduleManagementPage({
       <div className="management-panel" style={{ marginBottom: '1rem' }}>
         <h2>Automatic Scheduling</h2>
         <p>Generate rehearsals with OR-Tools using scene durations, actor availability, and room conflicts.</p>
-        <button
-          type="button"
-          onClick={generateAutomatically}
-          disabled={generating || rehearsals.length > 0}
-        >
-          {generating ? 'Generating...' : 'Generate Schedule'}
-        </button>
+        <div className="management-actions" style={{ marginTop: '12px' }}>
+          <button
+            type="button"
+            onClick={generateAutomatically}
+            disabled={generating || clearingSolver || rehearsals.length > 0}
+          >
+            {generating ? 'Generating...' : 'Generate Schedule'}
+          </button>
+          {hasSolverRehearsals && (
+            <button
+              type="button"
+              className="management-secondary-button"
+              onClick={clearSolver}
+              disabled={generating || clearingSolver}
+            >
+              {clearingSolver ? 'Clearing...' : 'Clear Solver Schedule'}
+            </button>
+          )}
+        </div>
         {rehearsals.length > 0 && (
           <p>Automatic generation is disabled because rehearsals already exist. Existing schedules are protected.</p>
         )}
@@ -636,6 +664,7 @@ function ScheduleManagementPage({
                     {formatTime(rehearsal.startTime)}
                     {' – '}
                     {formatTime(rehearsal.endTime)}
+                    {rehearsal.room ? ` · ${rehearsal.room}` : ''}
                   </p>
 
                   <span className="management-rehearsal-cast">

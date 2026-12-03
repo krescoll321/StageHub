@@ -1,4 +1,3 @@
-
 import datetime as dt
 import uuid
 from collections import defaultdict
@@ -111,9 +110,15 @@ class ConflictOut(BaseModel):
 
 class RosterMember(BaseModel):
     id: str
+    memberId: uuid.UUID | None = None
     performer: Name
     character: Name
     sceneIds: list[str]
+
+
+class RosterEligibleMember(BaseModel):
+    id: str
+    name: str
 
 
 class RehearsalIn(BaseModel):
@@ -174,6 +179,8 @@ class RehearsalOut(SceneOut):
     date: str
     startTime: str
     endTime: str
+    room: str | None = None
+    origin: str = "manual"
 
 
 def hhmm(t: dt.time) -> str:
@@ -275,7 +282,7 @@ async def load_scenes(s: AsyncSession, pid: uuid.UUID) -> dict[uuid.UUID, SceneO
 
 async def load_roster(s: AsyncSession, pid: uuid.UUID) -> list[RosterMember]:
     rows = await s.execute(
-        select(Casting.id, NAME, Character.id, Character.name)
+        select(Casting.id, ProductionMember.id, NAME, Character.id, Character.name)
         .select_from(Casting)
         .join(Character, Character.id == Casting.character_id)
         .join(ProductionMember, ProductionMember.id == Casting.member_id)
@@ -295,8 +302,14 @@ async def load_roster(s: AsyncSession, pid: uuid.UUID) -> list[RosterMember]:
         labels[character_id].append(label)
     # a character cast to two people shares one scene list, so editing it edits both rows
     return [
-        RosterMember(id=str(casting_id), performer=who, character=name, sceneIds=labels[char_id])
-        for casting_id, who, char_id, name in rows
+        RosterMember(
+            id=str(casting_id),
+            memberId=member_id,
+            performer=who,
+            character=name,
+            sceneIds=labels[char_id],
+        )
+        for casting_id, member_id, who, char_id, name in rows
     ]
 
 
@@ -328,6 +341,8 @@ async def load_rehearsals(
             date=r.event_date.isoformat(),
             startTime=hhmm(r.start_time),
             endTime=hhmm(r.end_time),
+            room=r.room,
+            origin=r.origin,
             cast=sc.cast,
         )
     return list(out.values())
@@ -384,6 +399,24 @@ async def conflicts(ctx: Ctx = Depends(get_ctx)):
         for who, d, st, et in rows
     ]
 
+@api.get("/roster/members", response_model=list[RosterEligibleMember])
+async def get_roster_members(
+    ctx: Ctx = Depends(require("roster.edit"))
+):
+    s, pid = ctx.session, ctx.production_id
+
+    rows = await s.execute(
+        select(ProductionMember.id, NAME)
+        .select_from(ProductionMember)
+        .join(User, User.id == ProductionMember.user_id)
+        .where(ProductionMember.production_id == pid)
+        .order_by(NAME)
+    )
+
+    return [
+        RosterEligibleMember(id=str(member_id), name=name)
+        for member_id, name in rows
+    ]
 
 @api.get("/roster", response_model=list[RosterMember])
 async def get_roster(ctx: Ctx = Depends(require("roster.view"))):
@@ -425,6 +458,8 @@ async def put_roster(body: list[RosterMember], ctx: Ctx = Depends(require("roste
 
     # deletes go first so a removed row can be re-added without tripping the unique constraint
     keep = {r.id for r in body}
+    if len(keep) != len(body):
+        raise HTTPException(422, "Duplicate casting IDs in roster.")
     for casting_id, casting in existing.items():
         if casting_id not in keep:
             await s.delete(casting)
@@ -435,7 +470,11 @@ async def put_roster(body: list[RosterMember], ctx: Ctx = Depends(require("roste
     for r in body:
         casting = existing.get(r.id)
         wanted = r.performer.lower()
-        if casting is not None and names.get(casting.member_id) == wanted:
+        if r.memberId is not None and r.memberId not in names:
+            raise HTTPException(422, "Selected performer is not a member of this production.")
+        if r.memberId is not None and names.get(r.memberId) == wanted:
+            member_id = r.memberId
+        elif r.memberId is None and casting is not None and names.get(casting.member_id) == wanted:
             # name unchanged: keep this person even if another member has the same name
             member_id = casting.member_id
         else:
@@ -453,8 +492,10 @@ async def put_roster(body: list[RosterMember], ctx: Ctx = Depends(require("roste
         character = characters.get(r.character.lower())
         if character is None:
             character = Character(id=uuid.uuid4(), production_id=pid, name=r.character)
-            characters[r.character.lower()] = character
             s.add(character)
+            # Insert the character before creating a casting that references it.
+            await s.flush()
+            characters[r.character.lower()] = character
         if (member_id, character.id) in pairs:
             raise HTTPException(422, f"{r.performer} is listed twice as {r.character}.")
         pairs.add((member_id, character.id))
@@ -476,6 +517,17 @@ async def put_roster(body: list[RosterMember], ctx: Ctx = Depends(require("roste
         ]
         if links:
             await s.execute(insert(SceneCharacter), links)
+    cast_char_ids = (
+        select(Casting.character_id)
+        .join(Character, Character.id == Casting.character_id)
+        .where(Character.production_id == pid)
+    )
+    await s.execute(
+        delete(Character).where(
+            Character.production_id == pid,
+            Character.id.not_in(cast_char_ids),
+        )
+    )
     await s.commit()
     return await load_roster(s, pid)
 
@@ -483,6 +535,29 @@ async def put_roster(body: list[RosterMember], ctx: Ctx = Depends(require("roste
 @api.get("/rehearsals", response_model=list[RehearsalOut])
 async def get_rehearsals(ctx: Ctx = Depends(require("schedule.view"))):
     return await load_rehearsals(ctx.session, ctx.production_id)
+
+
+async def sync_rehearsal_calls(
+    s: AsyncSession, rehearsal_id: uuid.UUID, scene_id: uuid.UUID, call_time: dt.time
+) -> None:
+    member_ids = list(
+        await s.scalars(
+            select(Casting.member_id)
+            .join(SceneCharacter, SceneCharacter.character_id == Casting.character_id)
+            .where(SceneCharacter.scene_id == scene_id)
+            .distinct()
+        )
+    )
+    await s.execute(delete(RehearsalCall).where(RehearsalCall.rehearsal_id == rehearsal_id))
+    for member_id in member_ids:
+        s.add(
+            RehearsalCall(
+                id=uuid.uuid4(),
+                rehearsal_id=rehearsal_id,
+                member_id=member_id,
+                call_time=call_time,
+            )
+        )
 
 
 @api.post("/rehearsals", response_model=RehearsalOut, status_code=201)
@@ -502,6 +577,8 @@ async def create_rehearsal(body: RehearsalIn, ctx: Ctx = Depends(require("schedu
         )
     )
     s.add(RehearsalScene(rehearsal_id=body.id, scene_id=scene_id))
+    await s.flush()
+    await sync_rehearsal_calls(s, body.id, scene_id, body.startTime)
     await s.commit()
     return (await load_rehearsals(s, pid, body.id))[0]
 
@@ -529,6 +606,8 @@ async def update_rehearsal(
     rehearsal.end_time = body.endTime
     await s.execute(delete(RehearsalScene).where(RehearsalScene.rehearsal_id == rehearsal_id))
     s.add(RehearsalScene(rehearsal_id=rehearsal_id, scene_id=scene_id))
+    await s.flush()
+    await sync_rehearsal_calls(s, rehearsal_id, scene_id, body.startTime)
     await s.commit()
     return (await load_rehearsals(s, pid, rehearsal_id))[0]
 
@@ -608,8 +687,25 @@ async def set_attendance(
     if body.status == "not_marked":
         if existing is not None:
             await s.delete(existing)
+    elif body.status in ("present", "late"):
+        now_utc = dt.datetime.now(dt.timezone.utc)
+        if existing is not None:
+            existing.status = body.status
+            if existing.check_in_time is None:
+                existing.check_in_time = now_utc
+        else:
+            s.add(
+                Attendance(
+                    id=uuid.uuid4(),
+                    rehearsal_id=rehearsal_id,
+                    member_id=member_id,
+                    status=body.status,
+                    check_in_time=now_utc,
+                )
+            )
     elif existing is not None:
         existing.status = body.status
+        existing.check_in_time = None
     else:
         s.add(
             Attendance(
@@ -617,6 +713,7 @@ async def set_attendance(
                 rehearsal_id=rehearsal_id,
                 member_id=member_id,
                 status=body.status,
+                check_in_time=None,
             )
         )
     await s.commit()
@@ -700,12 +797,22 @@ async def create_report(
     ctx: Ctx = Depends(require("reports.create")),
 ):
     rehearsal = await get_rehearsal(ctx.session, ctx.production_id, rehearsal_id)
-    if ctx.member is None:
-        raise HTTPException(403, "A production membership is required to author a report.")
+    member = ctx.member
+    if member is None:
+        if not ctx.user.is_superuser:
+            raise HTTPException(403, "A production membership is required to author a report.")
+        member = ProductionMember(
+            id=uuid.uuid4(),
+            user_id=ctx.user.id,
+            production_id=ctx.production_id,
+            role="stage_manager",
+        )
+        ctx.session.add(member)
+        await ctx.session.flush()
     report = Report(
         id=uuid.uuid4(),
         rehearsal_id=rehearsal.id,
-        author_id=ctx.member.id,
+        author_id=member.id,
         notes=body.model_dump_json(),
     )
     ctx.session.add(report)
@@ -833,6 +940,39 @@ async def generate_schedule(ctx: Ctx = Depends(require("schedule.edit"))):
             for assignment in assignments
         ],
     }
+
+
+@api.delete("/schedule/solver")
+async def clear_solver_schedule(ctx: Ctx = Depends(require("schedule.edit"))):
+    """Delete solver-generated rehearsals that do not have attendance or reports."""
+    s, pid = ctx.session, ctx.production_id
+    solver_ids = set(
+        await s.scalars(
+            select(Rehearsal.id).where(
+                Rehearsal.production_id == pid,
+                Rehearsal.origin == "solver",
+            )
+        )
+    )
+    if not solver_ids:
+        return {"deleted": 0, "protected": 0}
+
+    with_attendance = set(
+        await s.scalars(
+            select(Attendance.rehearsal_id).where(Attendance.rehearsal_id.in_(solver_ids))
+        )
+    )
+    with_reports = set(
+        await s.scalars(
+            select(Report.rehearsal_id).where(Report.rehearsal_id.in_(solver_ids))
+        )
+    )
+    protected_ids = with_attendance | with_reports
+    deletable_ids = solver_ids - protected_ids
+    if deletable_ids:
+        await s.execute(delete(Rehearsal).where(Rehearsal.id.in_(deletable_ids)))
+        await s.commit()
+    return {"deleted": len(deletable_ids), "protected": len(protected_ids)}
 
 
 app = FastAPI(title="Stage Hub")
