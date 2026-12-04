@@ -1,8 +1,9 @@
 import os
 import uuid
 import httpx
+import asyncio
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -137,15 +138,31 @@ async def help_command(update, context):
 async def nextRehearsal(update, context):
     await update.message.reply_text("Here is the information about the next rehearsal.")
 
-# Handles the /notify_late command
+
+# Tracks (rehearsal_id, member_id) pairs we already notified so we don't spam them
+notified_late: set[tuple[str, str]] = set()
+
+# Handles the /notify_late command and only allows managers and admins to use it
 async def notify_late_command(update, context):
-    """Find the next rehearsal and message everyone marked 'late'."""
+    """Find the next rehearsal and message everyone marked 'late' (managers/admins only)."""
+    caller = await api.get_user_by_messaging_id(update.effective_chat.id)
+    if caller is None:
+        await update.message.reply_text(
+            "Please link your StageHub account first with /start your.email@stagehub.com."
+        )
+        return
+
+    if "attendance.edit" not in caller["permissions"]:
+        await update.message.reply_text(
+            "Only Stage Managers and Administrators can send late notifications."
+        )
+        return
+
     rehearsals = await api.get_rehearsals()
     if not rehearsals:
         await update.message.reply_text("No rehearsals found.")
         return
 
-    # Use the first/next rehearsal (or pass a rehearsal ID after /notify_late)
     rehearsal = rehearsals[0]
     sent, skipped = await send_late_rehearsal_notifications(context.bot, rehearsal)
 
@@ -158,6 +175,9 @@ async def notify_late_command(update, context):
 async def send_late_rehearsal_notifications(bot, rehearsal: dict) -> tuple[int, list[str]]:
     """Notify every performer marked 'late' for this rehearsal. Returns (sent_count, skipped_names)."""
     attendance = await api.get_rehearsal_attendance(uuid.UUID(rehearsal["id"]))
+    if not attendance:
+        return 0, []
+
     sent = 0
     skipped = []
 
@@ -180,13 +200,52 @@ async def send_late_rehearsal_notifications(bot, rehearsal: dict) -> tuple[int, 
 
     return sent, skipped
 
-#Checks the time and send notifications if users are late for rehearsal.
-async def check_late_rehearsal_notifications(rehearsal):
-    current_time = datetime.now().time()
-    rehearsal_start_time = datetime.strptime("18:00", "%H:%M").time()  # Replace with actual rehearsal data
+# Check for late performers in rehearsals and notify them
+async def check_late_rehearsals(bot):
+    """Notify cast members who aren't marked 'present' 5+ minutes after rehearsal starts."""
+    now = datetime.now()
+    rehearsals = await api.get_rehearsals()
 
-    if current_time > rehearsal_start_time:
-        await send_late_rehearsal_notifications(rehearsal)
+    for r in rehearsals:
+        start_dt = datetime.fromisoformat(f"{r['date']}T{r['startTime']}")
+        end_dt = datetime.fromisoformat(f"{r['date']}T{r['endTime']}")
+        grace_dt = start_dt + timedelta(minutes=5)
+
+        if not (grace_dt <= now <= end_dt):
+            continue
+
+        attendance = await api.get_rehearsal_attendance(r["id"])
+        for person in attendance:
+            if person["status"] not in ("not_marked", "late"):
+                continue
+
+            key = (r["id"], person["memberId"])
+            chat_id = person.get("messagingId")
+            if key in notified_late or not chat_id:
+                continue
+
+            message_text = (
+                f"Hi {person['performer']} — rehearsal for {r['scene']} "
+                f"started at {r['startTime']} and you haven't been marked present yet. "
+                "Please check in with the stage manager!"
+            )
+            await bot.send_message(chat_id=chat_id, text=message_text)
+            notified_late.add(key)
+            print(f"  -> Auto-notified {person['performer']} for {r['scene']} (status: {person['status']})")
+
+
+async def late_check_loop(app):
+    """Run check_late_rehearsals every 60 seconds in the background."""
+    while True:
+        try:
+            await check_late_rehearsals(app.bot)
+        except Exception as e:
+            print(f"Late check error: {e}")
+        await asyncio.sleep(60)
+
+
+async def on_startup(app):
+    asyncio.create_task(late_check_loop(app))
 
 
 
@@ -200,7 +259,7 @@ def main():
     token = os.environ["TELEGRAM_TOKEN"]
     print("Telegram token loaded:", bool(token))
 
-    app = ApplicationBuilder().token(token).build()
+    app = ApplicationBuilder().token(token).post_init(on_startup).build()
     app.add_handler(CommandHandler("start", start_command))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("rehearsal", nextRehearsal))

@@ -882,6 +882,18 @@ async def link_messaging(
     )
 
 
+@api.get("/messaging/user/{messaging_id}", response_model=StageHubUser)
+async def get_user_by_messaging_id(
+    messaging_id: int, ctx: Ctx = Depends(require("attendance.view"))
+):
+    rows = await production_users(ctx.session, ctx.production_id)
+    found = next(((u, m) for u, m in rows if u.messaging_id == messaging_id), None)
+    if found is None:
+        raise HTTPException(404, "No StageHub account is linked to this messaging ID.")
+    user, member = found
+    return to_user(user, member)
+
+
 app = FastAPI(title="Stage Hub")
 app.include_router(fastapi_users.get_auth_router(auth_backend), prefix="/api/auth", tags=["auth"])
 app.include_router(api)

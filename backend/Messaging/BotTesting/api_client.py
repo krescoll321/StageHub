@@ -66,3 +66,11 @@ class StageHubAPI:
 
     async def get_conflicts(self) -> list[dict]:
         return await self._get("/api/conflicts")
+
+    async def get_user_by_messaging_id(self, messaging_id: int) -> dict | None:
+        try:
+            return await self._get(f"/api/messaging/user/{messaging_id}")
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 404:
+                return None
+            raise
