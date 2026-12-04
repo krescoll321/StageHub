@@ -51,3 +51,4 @@ jobs:
       - run: python scripts/seed.py
       - run: python scripts/verify_api.py
       - run: python scripts/verify_solver.py
+      - run: python scripts/verify_advanced_solver.py

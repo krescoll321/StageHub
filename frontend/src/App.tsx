@@ -126,6 +126,27 @@ function App() {
     }
   }
 
+  async function clearSolverSchedule(): Promise<boolean> {
+    try {
+      const result = await api<{ deleted: number; protected: number }>(
+        '/schedule/solver',
+        'DELETE'
+      )
+      setSession(await loadSession())
+      if (result.protected > 0) {
+        alert(
+          `Cleared ${result.deleted} solver rehearsal(s). Kept ${result.protected} rehearsal(s) with recorded attendance or reports.`
+        )
+      } else {
+        alert(`Cleared ${result.deleted} solver rehearsal(s).`)
+      }
+      return true
+    } catch (error) {
+      showError(error)
+      return false
+    }
+  }
+
   function updateUsers(updatedUsers: StageHubUser[]) {
     const before = new Map(
       (session?.users ?? []).map(user => [user.id, JSON.stringify(user)])
@@ -225,6 +246,7 @@ function App() {
             onUpdateRehearsal={updateRehearsal}
             onDeleteRehearsal={deleteRehearsal}
             onGenerateSchedule={generateSchedule}
+            onClearSolverSchedule={clearSolverSchedule}
           />
         ) : visiblePage === 'Roster' ? (
           <RosterPage

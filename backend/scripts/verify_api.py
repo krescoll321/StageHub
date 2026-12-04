@@ -13,7 +13,7 @@ import httpx
 from sqlalchemy import delete, select, update
 
 from app.api import ALL_PERMISSIONS, app
-from app.db.models import Casting, Character, ProductionMember, User
+from app.db.models import Attendance, Casting, Character, ProductionMember, User
 from app.db.session import session_scope
 
 PASSWORD = "demo123"
@@ -143,14 +143,23 @@ async def run_checks(anon, admin, manager, performer):
     conflicts = (await manager.get("/api/conflicts")).json()
     check(
         "conflicts in the frontend's shape",
-        conflicts[0] == {"performer": "Test Performer 1", "date": "2026-10-05", "startTime": "18:00", "endTime": "20:00"}
+        conflicts[0] == {"performer": "Test Performer 1", "date": "2026-12-21", "startTime": "18:00", "endTime": "20:00"}
         and len(conflicts) == 2,
     )
 
-    # rehearsals
+    # rehearsals, calls/reminders, attendance check-in, and admin reports
     before = (await manager.get("/api/rehearsals")).json()
     rid = str(uuid.uuid4())
     body = {"id": rid, "sceneId": "1.1", "date": "2026-12-01", "startTime": "17:00", "endTime": "18:00"}
+    with session_scope() as session:
+        admin_had_member = (
+            session.scalar(
+                select(ProductionMember.id)
+                .join(User, User.id == ProductionMember.user_id)
+                .where(User.email == "admin@stagehub.com")
+            )
+            is not None
+        )
     try:
         check("performer cannot schedule", (await performer.post("/api/rehearsals", json=body)).status_code == 403)
         check("end before start is rejected", (await manager.post("/api/rehearsals", json={**body, "endTime": "16:00"})).status_code == 422)
@@ -165,12 +174,63 @@ async def run_checks(anon, admin, manager, performer):
             and made["act"] == 1
             and made["scene"] == "Scene 1"
             and made["startTime"] == "17:00"
+            and made["origin"] == "manual"
             and len(made["cast"]) == 2,
         )
         check("duplicate id is refused", (await manager.post("/api/rehearsals", json=body)).status_code == 409)
 
+        previews = (await manager.get(f"/api/rehearsals/{rid}/reminders/preview")).json()
+        check(
+            "manual rehearsal populates calls for reminder previews",
+            len(previews) == 2
+            and all(p["phoneStatus"] == "ready" and "17:00" in p["message"] for p in previews),
+        )
+
         r = await manager.put(f"/api/rehearsals/{rid}", json={**body, "sceneId": "2.1", "endTime": "19:00"})
         check("rehearsal update", r.status_code == 200 and r.json()["sceneId"] == "2.1" and r.json()["endTime"] == "19:00" and r.json()["act"] == 2)
+        updated_previews = (await manager.get(f"/api/rehearsals/{rid}/reminders/preview")).json()
+        check(
+            "rehearsal update refreshes calls for new scene cast",
+            [p["performer"] for p in updated_previews] == ["Test Performer 1", "Test Performer 4"],
+        )
+
+        att_rows = (await manager.get(f"/api/rehearsals/{rid}/attendance")).json()
+        target_member_id = uuid.UUID(att_rows[0]["memberId"])
+        r = await manager.put(
+            f"/api/rehearsals/{rid}/attendance/{target_member_id}",
+            json={"status": "present"},
+        )
+        with session_scope() as session:
+            check_in = session.scalar(
+                select(Attendance.check_in_time).where(
+                    Attendance.rehearsal_id == uuid.UUID(rid),
+                    Attendance.member_id == target_member_id,
+                )
+            )
+        check("attendance present sets check_in_time", r.status_code == 200 and check_in is not None)
+        r = await manager.put(
+            f"/api/rehearsals/{rid}/attendance/{target_member_id}",
+            json={"status": "absent"},
+        )
+        with session_scope() as session:
+            check_in_after = session.scalar(
+                select(Attendance.check_in_time).where(
+                    Attendance.rehearsal_id == uuid.UUID(rid),
+                    Attendance.member_id == target_member_id,
+                )
+            )
+        check("attendance absent clears check_in_time", r.status_code == 200 and check_in_after is None)
+
+        r = await admin.post(
+            f"/api/rehearsals/{rid}/reports",
+            json={"rehearsalNotes": "Admin test report"},
+        )
+        reports = (await manager.get("/api/reports")).json()
+        check(
+            "administrator can author a report",
+            r.status_code == 201 and any(rep["id"] == r.json()["id"] for rep in reports),
+        )
+
         listed = (await performer.get("/api/rehearsals")).json()
         check("performer sees the rehearsal", [x["id"] for x in listed if x["id"] == rid] == [rid])
         ghost = str(uuid.uuid4())
@@ -178,18 +238,64 @@ async def run_checks(anon, admin, manager, performer):
         check("body id must match the url", (await manager.put(f"/api/rehearsals/{rid}", json={**body, "id": ghost})).status_code == 422)
     finally:
         r = await manager.delete(f"/api/rehearsals/{rid}")
+        if not admin_had_member:
+            with session_scope() as session:
+                admin_uid = session.scalar(select(User.id).where(User.email == "admin@stagehub.com"))
+                session.execute(delete(ProductionMember).where(ProductionMember.user_id == admin_uid))
     check("rehearsal delete", r.status_code == 204)
     check("schedule is back to how it started", (await manager.get("/api/rehearsals")).json() == before)
 
+    # solver generate and clear round trip (when schedule starts empty)
+    if not before:
+        try:
+            gen = await manager.post("/api/schedule/generate")
+            generated_rehearsals = (await manager.get("/api/rehearsals")).json()
+            check(
+                "solver generates 3 rehearsals in Main Stage",
+                gen.status_code == 200
+                and len(generated_rehearsals) == 3
+                and all(item["origin"] == "solver" and item["room"] == "Main Stage" for item in generated_rehearsals),
+            )
+        finally:
+            cleared = await manager.delete("/api/schedule/solver")
+        check(
+            "solver clear removes generated rehearsals",
+            cleared.status_code == 200
+            and cleared.json() == {"deleted": 3, "protected": 0}
+            and (await manager.get("/api/rehearsals")).json() == [],
+        )
+
     # roster
+    eligible = (await admin.get("/api/roster/members")).json()
+    check("roster members endpoint returns the 5 production members", len(eligible) == 5)
+
     original = (await admin.get("/api/roster")).json()
     check("roster has four members", len(original) == 4 and original[0]["performer"] == "Test Performer 1")
     check("manager cannot edit the roster", (await manager.put("/api/roster", json=original)).status_code == 403)
     check("roster scene ids", {m["character"]: m["sceneIds"] for m in original}["Evan Hansen"] == ["1.1", "1.2", "2.1"])
 
-    changed = [{**m, "sceneIds": ["1.1", "2.1"]} if m["character"] == "Zoe Murphy" else m for m in original]
-    member2 = next(m["memberId"] for m in original if m["performer"] == "Test Performer 2")
-    added = changed + [{"id": str(uuid.uuid4()), "memberId": member2, "performer": "Test Performer 2", "character": "Connor Murphy", "sceneIds": ["1.2"]}]
+    changed = [
+        {**m, "sceneIds": ["1.1", "2.1"]}
+        if m["character"] == "Zoe Murphy"
+        else m
+        for m in original
+    ]
+
+    member2 = next(
+        m["memberId"]
+        for m in original
+        if m["performer"] == "Test Performer 2"
+    )
+
+    added = changed + [
+        {
+            "id": str(uuid.uuid4()),
+            "memberId": member2,
+            "performer": "Test Performer 2",
+            "character": "Jared Kleinman",
+            "sceneIds": ["1.2"],
+        }
+    ]
     try:
         check("unknown performer is rejected", (await admin.put("/api/roster", json=original + [{"id": str(uuid.uuid4()), "memberId": str(uuid.uuid4()), "performer": "Nobody", "character": "Evan Hansen", "sceneIds": ["1.1"]}])).status_code == 422)
         check("unknown scene is rejected", (await admin.put("/api/roster", json=[{**original[0], "sceneIds": ["9.9"]}])).status_code == 422)
@@ -206,7 +312,9 @@ async def run_checks(anon, admin, manager, performer):
         check("scene cast follows the roster", "Zoe Murphy" in scene_cast["1.1"])
     finally:
         r = await admin.put("/api/roster", json=original)
-    check("roster restored", r.status_code == 200 and r.json() == original)
+    with session_scope() as session:
+        char_count = len(session.scalars(select(Character.id)).all())
+    check("roster restored and orphan characters cleaned", r.status_code == 200 and r.json() == original and char_count == 4)
 
     # two members with the same name: saving must never move a casting to the wrong one
     evan_before = player_of("Evan Hansen")

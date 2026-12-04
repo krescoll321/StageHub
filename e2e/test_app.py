@@ -118,10 +118,10 @@ with sync_playwright() as p:
             return schedule_button.is_disabled()
 
         check("existing rehearsal blocks a double booking", try_slot("2026-12-01", "17:00", "18:00"))
-        check("database conflict disables scheduling (P1, 10-05 18:00-19:00)", try_slot("2026-10-05", "18:00", "19:00"))
+        check("database conflict disables scheduling (P1, 12-21 18:00-19:00)", try_slot("2026-12-21", "18:00", "19:00"))
         check("conflict is shown against the performer", "Pending" not in page.locator("main").inner_text())
-        check("a slot starting when the conflict ends is allowed (20:00)", not try_slot("2026-10-05", "20:00", "21:00"))
-        check("a slot ending when the conflict starts is allowed (17:00)", not try_slot("2026-10-05", "17:00", "18:00"))
+        check("a slot starting when the conflict ends is allowed (20:00)", not try_slot("2026-12-21", "20:00", "21:00"))
+        check("a slot ending when the conflict starts is allowed (17:00)", not try_slot("2026-12-21", "17:00", "18:00"))
         check("another day is allowed", not try_slot("2026-12-02", "18:00", "19:00"))
 
         # delete the rehearsal we made
