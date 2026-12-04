@@ -1,11 +1,14 @@
-import datetime as dt
+﻿import datetime as dt
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import Annotated, Literal, get_args
 
+
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
-from pydantic import BaseModel, StringConstraints, model_validator
+from pydantic import BaseModel, EmailStr, StringConstraints, model_validator
+from fastapi_users.password import PasswordHelper
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import and_, delete, func, insert, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
@@ -88,6 +91,15 @@ class UserPatch(BaseModel):
     role: UserRole | None = None
     permissions: list[Permission] | None = None
 
+class UserCreate(BaseModel):
+    name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
+    ]
+    email: EmailStr
+    password: Annotated[
+        str, StringConstraints(min_length=12, max_length=128)
+    ]
+    role: UserRole = "Performer"
 
 class CastMember(BaseModel):
     character: str
@@ -824,6 +836,64 @@ async def create_report(
 @api.get("/users", response_model=list[StageHubUser])
 async def get_users(ctx: Ctx = Depends(require("users.manage"))):
     return [to_user(u, m) for u, m in await production_users(ctx.session, ctx.production_id)]
+
+@api.post("/users", response_model=StageHubUser, status_code=201)
+async def create_user(
+    body: UserCreate,
+    ctx: Ctx = Depends(require("users.manage")),
+):
+    if not ctx.user.is_superuser:
+        raise HTTPException(
+            403, "Only administrators can create accounts."
+        )
+
+    s, pid = ctx.session, ctx.production_id
+    email = str(body.email).strip().lower()
+
+    existing = await s.scalar(
+        select(User.id).where(func.lower(User.email) == email)
+    )
+
+    if existing is not None:
+        raise HTTPException(
+            409, "An account with this email already exists."
+        )
+
+    user = User(
+        id=uuid.uuid4(),
+        email=email,
+        full_name=body.name,
+        hashed_password=PasswordHelper().hash(body.password),
+        is_active=True,
+        is_verified=False,
+        is_superuser=body.role == "Administrator",
+    )
+
+    s.add(user)
+    member = None
+
+    try:
+        await s.flush()
+
+        if body.role != "Administrator":
+            member = ProductionMember(
+                id=uuid.uuid4(),
+                user_id=user.id,
+                production_id=pid,
+                role=ROLE_OF[body.role],
+            )
+
+            s.add(member)
+
+        await s.commit()
+
+    except IntegrityError as exc:
+        await s.rollback()
+        raise HTTPException(
+            409, "The account could not be created due to a database conflict."
+        ) from exc
+
+    return to_user(user, member)
 
 
 @api.patch("/users/{user_id}", response_model=StageHubUser)

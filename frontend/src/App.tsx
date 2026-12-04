@@ -11,6 +11,7 @@ import RemindersPage from './pages/RemindersPage'
 import LoginPage from './pages/LoginPage'
 import UserManagementPage from './pages/UserManagementPage'
 import { api, login } from './api'
+import type { NewUser } from './components/AddUserForm'
 import type { Permission, StageHubUser } from './types/permissions'
 import type { ScheduledRehearsal } from './types/rehearsal'
 import type { RosterMember } from './types/roster'
@@ -40,9 +41,9 @@ type Session = {
   users: StageHubUser[]
 }
 
-// Everything the signed-in user may see, straight from the database.
 async function loadSession(): Promise<Session> {
   const user = await api<StageHubUser>('/me')
+
   const can = (permission: Permission) =>
     user.permissions.includes(permission)
 
@@ -50,18 +51,33 @@ async function loadSession(): Promise<Session> {
     await Promise.all([
       api<RehearsalScene[]>('/scenes'),
       api<PerformerConflict[]>('/conflicts'),
-      can('roster.view') ? api<RosterMember[]>('/roster') : [],
+      can('roster.view')
+        ? api<RosterMember[]>('/roster')
+        : [],
       can('schedule.view')
         ? api<ScheduledRehearsal[]>('/rehearsals')
         : [],
-      can('users.manage') ? api<StageHubUser[]>('/users') : []
+      can('users.manage')
+        ? api<StageHubUser[]>('/users')
+        : []
     ])
 
-  return { user, scenes, conflicts, roster, rehearsals, users }
+  return {
+    user,
+    scenes,
+    conflicts,
+    roster,
+    rehearsals,
+    users
+  }
 }
 
 function showError(error: unknown) {
-  alert(error instanceof Error ? error.message : 'Something went wrong.')
+  alert(
+    error instanceof Error
+      ? error.message
+      : 'Something went wrong.'
+  )
 }
 
 function App() {
@@ -70,14 +86,12 @@ function App() {
   const [currentPage, setCurrentPage] = useState('Dashboard')
 
   useEffect(() => {
-    // pick up the login cookie from an earlier visit
     loadSession()
       .then(setSession, () => {})
       .finally(() => setChecking(false))
   }, [])
 
-  // Saves a change, then reloads everything so the screen matches the database.
-  // Resolves to false (after alerting) when the server refused.
+  // Save changes and reload the current session.
   async function save(change: () => Promise<unknown>) {
     try {
       await change()
@@ -94,7 +108,9 @@ function App() {
   }
 
   function addRehearsal(rehearsal: ScheduledRehearsal) {
-    return save(() => api('/rehearsals', 'POST', rehearsal))
+    return save(() =>
+      api('/rehearsals', 'POST', rehearsal)
+    )
   }
 
   function updateRehearsal(rehearsal: ScheduledRehearsal) {
@@ -104,7 +120,9 @@ function App() {
   }
 
   function deleteRehearsal(rehearsalId: string) {
-    return save(() => api(`/rehearsals/${rehearsalId}`, 'DELETE'))
+    return save(() =>
+      api(`/rehearsals/${rehearsalId}`, 'DELETE')
+    )
   }
 
   async function generateSchedule(): Promise<boolean> {
@@ -113,12 +131,17 @@ function App() {
         partial: boolean
         unscheduled_scenes: string[]
       }>('/schedule/generate', 'POST')
+
       setSession(await loadSession())
+
       if (result.partial) {
-        alert(`Partial schedule created. Unscheduled scenes: ${result.unscheduled_scenes.join(', ')}`)
+        alert(
+          `Partial schedule created. Unscheduled scenes: ${result.unscheduled_scenes.join(', ')}`
+        )
       } else {
         alert('Schedule generated successfully!')
       }
+
       return true
     } catch (error) {
       showError(error)
@@ -128,18 +151,23 @@ function App() {
 
   async function clearSolverSchedule(): Promise<boolean> {
     try {
-      const result = await api<{ deleted: number; protected: number }>(
-        '/schedule/solver',
-        'DELETE'
-      )
+      const result = await api<{
+        deleted: number
+        protected: number
+      }>('/schedule/solver', 'DELETE')
+
       setSession(await loadSession())
+
       if (result.protected > 0) {
         alert(
           `Cleared ${result.deleted} solver rehearsal(s). Kept ${result.protected} rehearsal(s) with recorded attendance or reports.`
         )
       } else {
-        alert(`Cleared ${result.deleted} solver rehearsal(s).`)
+        alert(
+          `Cleared ${result.deleted} solver rehearsal(s).`
+        )
       }
+
       return true
     } catch (error) {
       showError(error)
@@ -147,9 +175,16 @@ function App() {
     }
   }
 
+  function createUser(user: NewUser) {
+    return save(() => api('/users', 'POST', user))
+  }
+
   function updateUsers(updatedUsers: StageHubUser[]) {
     const before = new Map(
-      (session?.users ?? []).map(user => [user.id, JSON.stringify(user)])
+      (session?.users ?? []).map(user => [
+        user.id,
+        JSON.stringify(user)
+      ])
     )
 
     return save(async () => {
@@ -164,7 +199,10 @@ function App() {
     })
   }
 
-  async function handleLogin(email: string, password: string) {
+  async function handleLogin(
+    email: string,
+    password: string
+  ) {
     try {
       await login(email.trim(), password)
 
@@ -174,7 +212,9 @@ function App() {
 
       const firstAllowedPage =
         Object.keys(pagePermissions).find(page =>
-          next.user.permissions.includes(pagePermissions[page])
+          next.user.permissions.includes(
+            pagePermissions[page]
+          )
         ) ?? 'Dashboard'
 
       setCurrentPage(firstAllowedPage)
@@ -184,8 +224,8 @@ function App() {
   }
 
   async function handleLogout() {
-    // clear the screen even if the server can't be reached
     await api('/auth/logout', 'POST').catch(() => {})
+
     setSession(null)
     setCurrentPage('Dashboard')
   }
@@ -198,20 +238,31 @@ function App() {
     return <LoginPage onLogin={handleLogin} />
   }
 
-  const { user: currentUser, scenes, conflicts, roster, rehearsals, users } =
-    session
+  const {
+    user: currentUser,
+    scenes,
+    conflicts,
+    roster,
+    rehearsals,
+    users
+  } = session
 
   function handlePageChange(page: string) {
     if (
       pagePermissions[page] &&
-      currentUser.permissions.includes(pagePermissions[page])
+      currentUser.permissions.includes(
+        pagePermissions[page]
+      )
     ) {
       setCurrentPage(page)
     }
   }
 
-  const allowedPages = Object.keys(pagePermissions).filter(page =>
-    currentUser.permissions.includes(pagePermissions[page])
+  const allowedPages = Object.keys(pagePermissions).filter(
+    page =>
+      currentUser.permissions.includes(
+        pagePermissions[page]
+      )
   )
 
   const visiblePage = allowedPages.includes(currentPage)
@@ -235,7 +286,9 @@ function App() {
             performerConflicts={conflicts}
           />
         ) : visiblePage === 'Schedule' ? (
-          <SchedulePage rehearsals={rehearsals} />
+          <SchedulePage
+            rehearsals={rehearsals}
+          />
         ) : visiblePage === 'Schedule Management' ? (
           <ScheduleManagementPage
             rehearsals={rehearsals}
@@ -253,24 +306,36 @@ function App() {
             roster={roster}
             rehearsalScenes={scenes}
             onRosterChange={updateRoster}
-            canEdit={currentUser.permissions.includes('roster.edit')}
+            canEdit={currentUser.permissions.includes(
+              'roster.edit'
+            )}
           />
         ) : visiblePage === 'Attendance' ? (
           <AttendancePage
             rehearsals={rehearsals}
-            canEdit={currentUser.permissions.includes('attendance.edit')}
+            canEdit={currentUser.permissions.includes(
+              'attendance.edit'
+            )}
           />
         ) : visiblePage === 'Reports' ? (
           <ReportsPage
             rehearsals={rehearsals}
-            canCreate={currentUser.permissions.includes('reports.create')}
+            canCreate={currentUser.permissions.includes(
+              'reports.create'
+            )}
           />
         ) : visiblePage === 'Reminders' ? (
-          <RemindersPage rehearsals={rehearsals} />
+          <RemindersPage
+            rehearsals={rehearsals}
+          />
         ) : visiblePage === 'User Management' ? (
           <UserManagementPage
             users={users}
             onUsersChange={updateUsers}
+            onCreateUser={createUser}
+            canCreateUsers={
+              currentUser.role === 'Administrator'
+            }
           />
         ) : (
           <h1>No pages are available for this account.</h1>

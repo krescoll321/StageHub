@@ -1,4 +1,4 @@
-
+﻿
 .user-management-page {
   width: 100%;
   max-width: 1200px;
@@ -438,5 +438,242 @@
   .user-management-permissions-heading {
     align-items: flex-start;
     flex-direction: column;
+  }
+}
+
+
+.user-management-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.user-management-page .add-user-button {
+  padding: 12px 20px;
+  background: #f47920;
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.user-management-page .add-user-button:hover:not(:disabled) {
+  background: #d96312;
+}
+
+.user-management-page .add-user-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.add-user-modal {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  width: calc(100% - 40px);
+  max-width: 520px;
+  max-height: calc(100dvh - 40px);
+  margin: auto;
+  padding: 28px;
+  overflow-y: auto;
+  background: #fff;
+  color: #222;
+  border: none;
+  border-radius: 16px;
+  box-shadow: 0 20px 70px rgba(0, 0, 0, 0.25);
+  animation: add-user-appear 0.18s ease-out;
+}
+
+.add-user-modal::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(3px);
+}
+
+@keyframes add-user-appear {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.add-user-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 20px;
+  margin-bottom: 22px;
+  border-bottom: 1px solid #eee;
+}
+
+.user-management-page .add-user-modal-header h2 {
+  margin: 0 0 7px;
+  color: #222;
+  font-size: 23px;
+  font-weight: 700;
+}
+
+.add-user-modal-header p {
+  margin: 0;
+  color: #777;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.user-management-page .add-user-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: #f4f4f4;
+  border: none;
+  border-radius: 8px;
+  color: #666;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.user-management-page .add-user-close:hover:not(:disabled) {
+  background: #e7e7e7;
+  color: #222;
+}
+
+.add-user-close:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.add-user-form {
+  margin: 0;
+}
+
+.add-user-form fieldset {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: none;
+}
+
+.add-user-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 17px;
+}
+
+.add-user-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.user-management-page .add-user-field label {
+  margin: 0;
+  color: #333;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.user-management-page .add-user-field input,
+.user-management-page .add-user-field select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 43px;
+  padding: 11px 13px;
+  margin: 0;
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  color: #222;
+  font-size: 14px;
+}
+
+.user-management-page .add-user-field input:focus,
+.user-management-page .add-user-field select:focus {
+  outline: none;
+  border-color: #f47920;
+  box-shadow: 0 0 0 3px rgba(244, 121, 32, 0.12);
+}
+
+.add-user-note {
+  margin-top: 18px;
+  padding: 12px 14px;
+  background: #fff6ef;
+  border-left: 3px solid #f47920;
+  border-radius: 6px;
+  color: #666;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.add-user-error {
+  margin-top: 16px;
+  padding: 12px;
+  background: #fff0f0;
+  border: 1px solid #efb9b9;
+  border-radius: 8px;
+  color: #b42318;
+  font-size: 13px;
+}
+
+.add-user-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid #eee;
+}
+
+.user-management-page .add-user-cancel {
+  padding: 12px 20px;
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  color: #444;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.user-management-page .add-user-cancel:hover:not(:disabled) {
+  background: #f5f5f5;
+}
+
+.add-user-form fieldset:disabled {
+  opacity: 0.7;
+}
+
+@media (max-width: 700px) {
+  .user-management-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .add-user-modal {
+    padding: 22px;
+  }
+
+  .add-user-actions {
+    flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .add-user-modal {
+    animation: none;
   }
 }

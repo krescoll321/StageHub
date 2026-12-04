@@ -1,4 +1,3 @@
-
 import { useState } from 'react'
 import {
   permissions,
@@ -7,11 +6,16 @@ import {
   type StageHubUser,
   type UserRole
 } from '../types/permissions'
+import AddUserForm, {
+  type NewUser
+} from '../components/AddUserForm'
 import '../styles/UserManagement.css'
 
 type UserManagementPageProps = {
   users: StageHubUser[]
   onUsersChange: (users: StageHubUser[]) => void
+  onCreateUser: (user: NewUser) => Promise<boolean>
+  canCreateUsers: boolean
 }
 
 const roles: UserRole[] = [
@@ -36,8 +40,12 @@ const permissionLabels: Record<Permission, string> = {
 
 function UserManagementPage({
   users,
-  onUsersChange
+  onUsersChange,
+  onCreateUser,
+  canCreateUsers
 }: UserManagementPageProps) {
+  const [showAddUser, setShowAddUser] = useState(false)
+
   const [selectedUserId, setSelectedUserId] = useState<string | null>(
     null
   )
@@ -149,14 +157,32 @@ function UserManagementPage({
 
   return (
     <div className="user-management-page">
-      <div className="page-header">
+      <div className="page-header user-management-header">
         <div>
           <h1>User Management</h1>
           <p>
             Manage Stage Hub accounts, roles, and access permissions.
           </p>
         </div>
+
+        {canCreateUsers && (
+          <button
+            type="button"
+            className="add-user-button"
+            onClick={() => setShowAddUser(true)}
+            disabled={showAddUser}
+          >
+            + Add User
+          </button>
+        )}
       </div>
+
+      {canCreateUsers && showAddUser && (
+        <AddUserForm
+          onCreate={onCreateUser}
+          onCancel={() => setShowAddUser(false)}
+        />
+      )}
 
       <div className="user-management-stats">
         <div className="user-management-stat">
@@ -350,7 +376,7 @@ function UserManagementPage({
 
               <div className="user-management-save-note">
                 <span>✓</span>
-                Changes are saved automatically in this browser.
+                Changes are saved automatically to the database.
               </div>
             </>
           )}
