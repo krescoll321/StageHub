@@ -835,7 +835,13 @@ async def create_report(
 
 @api.get("/users", response_model=list[StageHubUser])
 async def get_users(ctx: Ctx = Depends(require("users.manage"))):
-    return [to_user(u, m) for u, m in await production_users(ctx.session, ctx.production_id)]
+    return [
+        to_user(u, m)
+        for u, m in await production_users(
+            ctx.session, ctx.production_id
+        )
+        if u.is_active
+    ]
 
 @api.post("/users", response_model=StageHubUser, status_code=201)
 async def create_user(
@@ -895,6 +901,50 @@ async def create_user(
 
     return to_user(user, member)
 
+@api.delete("/users/{user_id}", status_code=204)
+async def remove_user(
+    user_id: uuid.UUID,
+    ctx: Ctx = Depends(require("users.manage"))
+):
+    if not ctx.user.is_superuser:
+        raise HTTPException(
+            403, "Only administrators can remove users."
+        )
+
+    if user_id == ctx.user.id:
+        raise HTTPException(
+            400, "You cannot remove your own account."
+        )
+
+    s, pid = ctx.session, ctx.production_id
+    rows = await production_users(s, pid)
+
+    found = next(
+        ((u, m) for u, m in rows if u.id == user_id),
+        None
+    )
+
+    if found is None:
+        raise HTTPException(404, "User not found.")
+
+    user, member = found
+
+    if user.is_superuser:
+        others = [
+            u for u, m in rows
+            if u.is_superuser
+            and u.is_active
+            and u.id != user.id
+            and "users.manage" in permissions_of(u, m)
+        ]
+
+        if not others:
+            raise HTTPException(
+                409, "The last administrator cannot be removed."
+            )
+
+    user.is_active = False
+    await s.commit()
 
 @api.patch("/users/{user_id}", response_model=StageHubUser)
 async def patch_user(

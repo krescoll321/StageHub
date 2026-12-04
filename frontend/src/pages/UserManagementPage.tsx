@@ -9,13 +9,17 @@ import {
 import AddUserForm, {
   type NewUser
 } from '../components/AddUserForm'
+import RemoveUserModal from '../components/RemoveUserModal'
 import '../styles/UserManagement.css'
 
 type UserManagementPageProps = {
   users: StageHubUser[]
   onUsersChange: (users: StageHubUser[]) => void
   onCreateUser: (user: NewUser) => Promise<boolean>
+  onRemoveUser: (userId: string) => Promise<boolean>
+  currentUserId: string
   canCreateUsers: boolean
+  canRemoveUsers: boolean
 }
 
 const roles: UserRole[] = [
@@ -42,13 +46,19 @@ function UserManagementPage({
   users,
   onUsersChange,
   onCreateUser,
-  canCreateUsers
+  onRemoveUser,
+  currentUserId,
+  canCreateUsers,
+  canRemoveUsers
 }: UserManagementPageProps) {
   const [showAddUser, setShowAddUser] = useState(false)
 
-  const [selectedUserId, setSelectedUserId] = useState<string | null>(
-    null
-  )
+  const [userToRemove, setUserToRemove] =
+    useState<StageHubUser | null>(null)
+
+  const [selectedUserId, setSelectedUserId] =
+    useState<string | null>(null)
+
   const [search, setSearch] = useState('')
 
   const selectedUser = users.find(
@@ -131,7 +141,9 @@ function UserManagementPage({
       )
 
       if (!otherAdministratorsWithAccess) {
-        alert('At least one administrator must retain user management access.')
+        alert(
+          'At least one administrator must retain user management access.'
+        )
         return
       }
     }
@@ -155,8 +167,29 @@ function UserManagementPage({
     })
   }
 
+  async function handleRemoveUser() {
+    if (!userToRemove || !canRemoveUsers) return
+
+    if (userToRemove.id === currentUserId) return
+
+    const success = await onRemoveUser(userToRemove.id)
+
+    if (success) {
+      setSelectedUserId(null)
+      setUserToRemove(null)
+    }
+  }
+
   return (
     <div className="user-management-page">
+      {userToRemove && canRemoveUsers && (
+        <RemoveUserModal
+          user={userToRemove}
+          onConfirm={handleRemoveUser}
+          onCancel={() => setUserToRemove(null)}
+        />
+      )}
+
       <div className="page-header user-management-header">
         <div>
           <h1>User Management</h1>
@@ -170,7 +203,7 @@ function UserManagementPage({
             type="button"
             className="add-user-button"
             onClick={() => setShowAddUser(true)}
-            disabled={showAddUser}
+            disabled={showAddUser || userToRemove !== null}
           >
             + Add User
           </button>
@@ -250,6 +283,7 @@ function UserManagementPage({
                   <span className="user-management-user-info">
                     <strong>{user.name}</strong>
                     <small>{user.email}</small>
+
                     <span className="user-management-role">
                       {user.role}
                     </span>
@@ -272,6 +306,7 @@ function UserManagementPage({
               </div>
 
               <h2>Account Settings</h2>
+
               <p>
                 Select a user from the list to edit their role
                 and individual permissions.
@@ -294,6 +329,7 @@ function UserManagementPage({
                 <div>
                   <h3>{selectedUser.name}</h3>
                   <p>{selectedUser.email}</p>
+
                   <span className="user-management-role">
                     {selectedUser.role}
                   </span>
@@ -331,6 +367,7 @@ function UserManagementPage({
               <div className="user-management-permissions-heading">
                 <div>
                   <h3>Individual Permissions</h3>
+
                   <p>
                     Choose which features this account can access.
                   </p>
@@ -355,6 +392,7 @@ function UserManagementPage({
                       <strong>
                         {permissionLabels[permission]}
                       </strong>
+
                       <small>{permission}</small>
                     </span>
 
@@ -378,6 +416,29 @@ function UserManagementPage({
                 <span>✓</span>
                 Changes are saved automatically to the database.
               </div>
+
+              {canRemoveUsers &&
+                selectedUser.id !== currentUserId && (
+                  <div className="user-management-danger-zone">
+                    <div>
+                      <h3>Remove Account</h3>
+                      <p>
+                        Revoke this user's access to Stage Hub.
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="remove-user-button"
+                      onClick={() => setUserToRemove(selectedUser)}
+                      disabled={
+                        showAddUser || userToRemove !== null
+                      }
+                    >
+                      Remove User
+                    </button>
+                  </div>
+                )}
             </>
           )}
         </section>

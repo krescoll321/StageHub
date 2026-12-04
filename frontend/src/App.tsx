@@ -175,9 +175,13 @@ function App() {
     }
   }
 
-  function createUser(user: NewUser) {
-    return save(() => api('/users', 'POST', user))
-  }
+function createUser(user: NewUser) {
+  return save(() => api('/users', 'POST', user))
+}
+
+function removeUser(userId: string) {
+  return save(() => api(`/users/${userId}`, 'DELETE'))
+}
 
   function updateUsers(updatedUsers: StageHubUser[]) {
     const before = new Map(
@@ -333,9 +337,10 @@ function App() {
             users={users}
             onUsersChange={updateUsers}
             onCreateUser={createUser}
-            canCreateUsers={
-              currentUser.role === 'Administrator'
-            }
+            onRemoveUser={removeUser}
+            currentUserId={currentUser.id}
+            canCreateUsers={currentUser.role === 'Administrator'}
+            canRemoveUsers={currentUser.role === 'Administrator'}
           />
         ) : (
           <h1>No pages are available for this account.</h1>
