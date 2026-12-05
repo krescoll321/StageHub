@@ -192,6 +192,10 @@ function App() {
     )
   }
 
+  async function refreshSession() {
+    setSession(await loadSession())
+  }
+
   function updateUsers(updatedUsers: StageHubUser[]) {
     const before = new Map(
       (session?.users ?? []).map(user => [
@@ -370,6 +374,7 @@ function App() {
             onUsersChange={updateUsers}
             onCreateUser={createUser}
             onRemoveUser={removeUser}
+            onRegistrationApproved={refreshSession}
             currentUserId={currentUser.id}
             canCreateUsers={
               currentUser.role === 'Administrator'

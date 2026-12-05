@@ -10,6 +10,7 @@ import AddUserForm, {
   type NewUser
 } from '../components/AddUserForm'
 import RemoveUserModal from '../components/RemoveUserModal'
+import PendingRegistrations from '../components/PendingRegistrations'
 import '../styles/UserManagement.css'
 
 type UserManagementPageProps = {
@@ -20,6 +21,7 @@ type UserManagementPageProps = {
   currentUserId: string
   canCreateUsers: boolean
   canRemoveUsers: boolean
+  onRegistrationApproved: () => Promise<void>
 }
 
 const roles: UserRole[] = [
@@ -49,8 +51,10 @@ function UserManagementPage({
   onRemoveUser,
   currentUserId,
   canCreateUsers,
-  canRemoveUsers
+  canRemoveUsers,
+  onRegistrationApproved
 }: UserManagementPageProps) {
+  const [activeTab, setActiveTab] = useState<'users' | 'pending'>('users')
   const [showAddUser, setShowAddUser] = useState(false)
 
   const [userToRemove, setUserToRemove] =
@@ -234,7 +238,35 @@ function UserManagementPage({
         </div>
       </div>
 
-      <div className="user-management-layout">
+      {canCreateUsers && (
+        <div className="user-management-tabs">
+          <button
+            type="button"
+            className={`user-management-tab${activeTab === 'users' ? ' active' : ''}`}
+            aria-pressed={activeTab === 'users'}
+            onClick={() => setActiveTab('users')}
+          >
+            Active Users
+          </button>
+          <button
+            type="button"
+            className={`user-management-tab${activeTab === 'pending' ? ' active' : ''}`}
+            aria-pressed={activeTab === 'pending'}
+            onClick={() => setActiveTab('pending')}
+          >
+            Pending Registrations
+          </button>
+        </div>
+      )}
+
+      {canCreateUsers && activeTab === 'pending' && (
+        <PendingRegistrations onApproved={onRegistrationApproved} />
+      )}
+
+      <div
+        className="user-management-layout"
+        style={canCreateUsers && activeTab === 'pending' ? { display: 'none' } : undefined}
+      >
         <section className="user-management-panel">
           <div className="user-management-panel-heading">
             <div>
