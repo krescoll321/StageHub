@@ -5,8 +5,13 @@ export type CastMember = {
 
 export type RehearsalScene = {
   id: string
+  sceneUuid?: string
   act: number
   scene: string
+  pageStart?: number | null
+  pageEnd?: number | null
+  estMinutes?: number | null
+  sortOrder?: number
   cast: CastMember[]
 }
 

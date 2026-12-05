@@ -29,8 +29,13 @@ Login is `POST /api/auth/login` (form fields `username` and `password`), which s
 | Route | Needs |
 |---|---|
 | `GET /api/me`, `/api/scenes`, `/api/conflicts` | any member |
+| `POST /api/scenes`, `PUT` and `DELETE /api/scenes/{uuid}` | `schedule.edit` |
+| `GET /api/conflicts/detail`, `POST /api/conflicts`, `PUT` and `DELETE /api/conflicts/{id}` | `schedule.view` (all members if `schedule.edit`) |
+| `GET /api/slots` | `schedule.view` |
+| `POST /api/slots`, `PUT` and `DELETE /api/slots/{id}` | `schedule.edit` |
 | `GET /api/roster` | `roster.view` |
-| `GET /api/roster/members`, `PUT /api/roster` (replaces the whole list) | `roster.edit` |
+| `GET /api/roster/members` | `roster.edit` or `schedule.edit` |
+| `PUT /api/roster` (replaces the whole list) | `roster.edit` |
 | `GET /api/rehearsals` | `schedule.view` |
 | `POST /api/rehearsals`, `PUT` and `DELETE /api/rehearsals/{id}` | `schedule.edit` |
 | `POST /api/schedule/generate`, `DELETE /api/schedule/solver` | `schedule.edit` |
