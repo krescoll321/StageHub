@@ -91,6 +91,17 @@ class UserPatch(BaseModel):
     role: UserRole | None = None
     permissions: list[Permission] | None = None
 
+class PendingRegistration(BaseModel):
+    id: str
+    name: str
+    email: str
+    isVerified: bool
+    createdAt: str
+
+
+class RegistrationApproval(BaseModel):
+    role: UserRole = "Performer"
+
 class UserCreate(BaseModel):
     name: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
@@ -906,6 +917,141 @@ async def create_report(
     await ctx.session.refresh(report)
     return report_to_out(report, rehearsal, ctx.user.full_name or ctx.user.email)
 
+@api.get("/users/pending", response_model=list[PendingRegistration])
+async def get_pending_registrations(
+    ctx: Ctx = Depends(require("users.manage"))
+):
+    if not ctx.user.is_superuser:
+        raise HTTPException(
+            403, "Only administrators can review registrations."
+        )
+
+    users = await ctx.session.scalars(
+        select(User)
+        .where(
+            User.account_status == "pending",
+            User.is_active.is_(False),
+            User.is_superuser.is_(False)
+        )
+        .order_by(User.created_at)
+    )
+
+    return [
+        PendingRegistration(
+            id=str(user.id),
+            name=user.full_name or user.email,
+            email=user.email,
+            isVerified=user.is_verified,
+            createdAt=user.created_at.isoformat()
+        )
+        for user in users
+    ]
+
+@api.post(
+    "/users/{user_id}/approve",
+    response_model=StageHubUser
+)
+async def approve_registration(
+    user_id: uuid.UUID,
+    body: RegistrationApproval,
+    ctx: Ctx = Depends(require("users.manage"))
+):
+    if not ctx.user.is_superuser:
+        raise HTTPException(
+            403, "Only administrators can approve registrations."
+        )
+
+    if body.role not in ROLE_OF:
+        raise HTTPException(
+            422, "Select a valid non-administrator role."
+        )
+
+    s, pid = ctx.session, ctx.production_id
+
+    user = await s.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+    )
+
+    if user is None:
+        raise HTTPException(404, "Registration not found.")
+
+    if (
+        user.account_status != "pending"
+        or user.is_active
+        or user.is_superuser
+    ):
+        raise HTTPException(
+            409, "This account is not pending approval."
+        )
+
+    if not user.is_verified:
+        raise HTTPException(
+            409, "The email address must be verified before approval."
+        )
+
+    existing_member = await s.scalar(
+        select(ProductionMember.id)
+        .where(ProductionMember.user_id == user.id)
+    )
+
+    if existing_member is not None:
+        raise HTTPException(
+            409, "This account already has a production membership."
+        )
+
+    member = ProductionMember(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        production_id=pid,
+        role=ROLE_OF[body.role]
+    )
+
+    s.add(member)
+
+    user.is_active = True
+    user.account_status = "active"
+
+    try:
+        await s.commit()
+    except IntegrityError as exc:
+        await s.rollback()
+        raise HTTPException(
+            409, "The registration could not be approved."
+        ) from exc
+
+    return to_user(user, member)
+
+
+@api.post("/users/{user_id}/reject")
+async def reject_registration(
+    user_id: uuid.UUID,
+    ctx: Ctx = Depends(require("users.manage")),
+):
+    if not ctx.user.is_superuser:
+        raise HTTPException(403, "Only administrators can reject registrations.")
+
+    s = ctx.session
+    user = await s.scalar(
+        select(User).where(User.id == user_id).with_for_update()
+    )
+
+    if user is None:
+        raise HTTPException(404, "Registration not found.")
+
+    if user.account_status != "pending" or user.is_active or user.is_superuser:
+        raise HTTPException(409, "This account is not pending approval.")
+
+    user.is_active = False
+    user.account_status = "removed"
+    await s.commit()
+
+    return {
+        "message": "Registration rejected successfully.",
+        "account_status": "removed",
+    }
+
 
 @api.get("/users", response_model=list[StageHubUser])
 async def get_users(ctx: Ctx = Depends(require("users.manage"))):
@@ -1018,7 +1164,7 @@ async def remove_user(
             )
 
     user.is_active = False
-    user.accout_status = "removed"
+    user.account_status = "removed"
     await s.commit()
 
 @api.patch("/users/{user_id}", response_model=StageHubUser)
