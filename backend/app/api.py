@@ -101,6 +101,26 @@ class UserCreate(BaseModel):
     ]
     role: UserRole = "Performer"
 
+class UserRegistration(BaseModel):
+    name: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True,
+            min_length=1,
+            max_length=100
+        )
+    ]
+
+    email: EmailStr
+
+    password: Annotated[
+        str,
+        StringConstraints(
+            min_length=12,
+            max_length=128
+        )
+    ]
+
 class CastMember(BaseModel):
     character: str
     performer: str
@@ -571,6 +591,60 @@ async def sync_rehearsal_calls(
             )
         )
 
+@api.post("/auth/register", status_code=201)
+async def register_user(
+    body: UserRegistration,
+    session: AsyncSession = Depends(get_async_session)
+):
+    email = str(body.email).strip().lower()
+    domain = email.rsplit("@", 1)[-1]
+
+    if domain not in {"gmail.com", "isu.edu"}:
+        raise HTTPException(
+            422,
+            "Please register using a Gmail or ISU email address."
+        )
+
+    existing = await session.scalar(
+        select(User.id).where(
+            func.lower(User.email) == email
+        )
+    )
+
+    if existing is not None:
+        raise HTTPException(
+            409,
+            "An account with this email already exists."
+        )
+
+    user = User(
+        id=uuid.uuid4(),
+        email=email,
+        full_name=body.name,
+        hashed_password=PasswordHelper().hash(body.password),
+        is_active=False,
+        is_verified=False,
+        is_superuser=False,
+        account_status="pending"
+    )
+
+    session.add(user)
+
+    try:
+        await session.commit()
+
+    except IntegrityError as exc:
+        await session.rollback()
+
+        raise HTTPException(
+            409,
+            "The account could not be registered."
+        ) from exc
+
+    return {
+        "message": "Registration submitted successfully.",
+        "account_status": "pending"
+    }
 
 @api.post("/rehearsals", response_model=RehearsalOut, status_code=201)
 async def create_rehearsal(body: RehearsalIn, ctx: Ctx = Depends(require("schedule.edit"))):
@@ -944,6 +1018,7 @@ async def remove_user(
             )
 
     user.is_active = False
+    user.accout_status = "removed"
     await s.commit()
 
 @api.patch("/users/{user_id}", response_model=StageHubUser)

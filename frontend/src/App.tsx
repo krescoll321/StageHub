@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from 'react'
 import Sidebar from './components/Sidebar'
 import DashboardPage from './pages/DashboardPage'
@@ -9,6 +8,9 @@ import AttendancePage from './pages/AttendancePage'
 import ReportsPage from './pages/ReportsPage'
 import RemindersPage from './pages/RemindersPage'
 import LoginPage from './pages/LoginPage'
+import RegisterPage, {
+  type RegistrationData
+} from './pages/RegisterPage'
 import UserManagementPage from './pages/UserManagementPage'
 import { api, login } from './api'
 import type { NewUser } from './components/AddUserForm'
@@ -84,6 +86,9 @@ function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [checking, setChecking] = useState(true)
   const [currentPage, setCurrentPage] = useState('Dashboard')
+
+  const [authPage, setAuthPage] =
+    useState<'login' | 'register'>('login')
 
   useEffect(() => {
     loadSession()
@@ -175,13 +180,17 @@ function App() {
     }
   }
 
-function createUser(user: NewUser) {
-  return save(() => api('/users', 'POST', user))
-}
+  function createUser(user: NewUser) {
+    return save(() =>
+      api('/users', 'POST', user)
+    )
+  }
 
-function removeUser(userId: string) {
-  return save(() => api(`/users/${userId}`, 'DELETE'))
-}
+  function removeUser(userId: string) {
+    return save(() =>
+      api(`/users/${userId}`, 'DELETE')
+    )
+  }
 
   function updateUsers(updatedUsers: StageHubUser[]) {
     const before = new Map(
@@ -203,16 +212,24 @@ function removeUser(userId: string) {
     })
   }
 
+  async function handleRegister(data: RegistrationData) {
+    await api<{
+      message: string
+      account_status: string
+    }>('/auth/register', 'POST', data)
+  }
+
   async function handleLogin(
     email: string,
     password: string
   ) {
     try {
-      await login(email.trim(), password)
+      await login(email.trim().toLowerCase(), password)
 
       const next = await loadSession()
 
       setSession(next)
+      setAuthPage('login')
 
       const firstAllowedPage =
         Object.keys(pagePermissions).find(page =>
@@ -232,6 +249,7 @@ function removeUser(userId: string) {
 
     setSession(null)
     setCurrentPage('Dashboard')
+    setAuthPage('login')
   }
 
   if (checking) {
@@ -239,7 +257,21 @@ function removeUser(userId: string) {
   }
 
   if (!session) {
-    return <LoginPage onLogin={handleLogin} />
+    if (authPage === 'register') {
+      return (
+        <RegisterPage
+          onRegister={handleRegister}
+          onBack={() => setAuthPage('login')}
+        />
+      )
+    }
+
+    return (
+      <LoginPage
+        onLogin={handleLogin}
+        onRegister={() => setAuthPage('register')}
+      />
+    )
   }
 
   const {
@@ -339,8 +371,12 @@ function removeUser(userId: string) {
             onCreateUser={createUser}
             onRemoveUser={removeUser}
             currentUserId={currentUser.id}
-            canCreateUsers={currentUser.role === 'Administrator'}
-            canRemoveUsers={currentUser.role === 'Administrator'}
+            canCreateUsers={
+              currentUser.role === 'Administrator'
+            }
+            canRemoveUsers={
+              currentUser.role === 'Administrator'
+            }
           />
         ) : (
           <h1>No pages are available for this account.</h1>

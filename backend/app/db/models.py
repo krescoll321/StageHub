@@ -19,6 +19,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base, TimestampMixin
 
 ROLES = ("stage_manager", "production_team", "cast", "crew")
+ACCOUNT_STATUSES = ("pending", "active", "removed")
 PRODUCTION_STATUSES = ("planning", "active", "closed", "archived")
 REHEARSAL_ORIGINS = ("manual", "solver", "imported")
 ATTENDANCE_STATUSES = ("not_called", "called", "present", "late", "absent", "excused")
@@ -40,11 +41,22 @@ def uuid_pk() -> Mapped[uuid.UUID]:
 
 class User(SQLAlchemyBaseUserTableUUID, TimestampMixin, Base):
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            one_of("account_status", ACCOUNT_STATUSES),
+            name="account_status"
+        ),
+    )
 
     phone: Mapped[str | None]
     pronouns: Mapped[str | None]
     full_name: Mapped[str | None]
     messaging_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
+
+    account_status: Mapped[str] = mapped_column(
+        default="active",
+        server_default="active"
+    )
 
 
 class PersonSensitive(TimestampMixin, Base):

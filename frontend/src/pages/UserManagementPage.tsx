@@ -414,7 +414,7 @@ function UserManagementPage({
 
               <div className="user-management-save-note">
                 <span>✓</span>
-                Changes are saved automatically to the database.
+                Changes are saved automatically.
               </div>
 
               {canRemoveUsers &&
