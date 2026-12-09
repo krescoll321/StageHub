@@ -150,7 +150,7 @@ async def run_checks(anon, admin, manager, performer):
     # rehearsals, calls/reminders, attendance check-in, and admin reports
     before = (await manager.get("/api/rehearsals")).json()
     rid = str(uuid.uuid4())
-    body = {"id": rid, "sceneId": "1.1", "date": "2026-12-01", "startTime": "17:00", "endTime": "18:00"}
+    body = {"id": rid, "sceneId": "1.1", "date": "2026-12-01", "startTime": "17:00", "endTime": "18:00", "room": "Studio B"}
     with session_scope() as session:
         admin_had_member = (
             session.scalar(
@@ -174,6 +174,7 @@ async def run_checks(anon, admin, manager, performer):
             and made["act"] == 1
             and made["scene"] == "Scene 1"
             and made["startTime"] == "17:00"
+            and made["room"] == "Studio B"
             and made["origin"] == "manual"
             and len(made["cast"]) == 2,
         )
@@ -264,6 +265,83 @@ async def run_checks(anon, admin, manager, performer):
             and cleared.json() == {"deleted": 3, "protected": 0}
             and (await manager.get("/api/rehearsals")).json() == [],
         )
+
+    # conflicts CRUD
+    perf_conflicts = (await performer.get("/api/conflicts/detail")).json()
+    mgr_conflicts = (await manager.get("/api/conflicts/detail")).json()
+    check("performer sees only own conflicts in detail", len(perf_conflicts) == 1 and perf_conflicts[0]["performer"] == "Test Performer 1")
+    check("manager sees all 3 seeded conflicts including soft", len(mgr_conflicts) == 3 and any(not c["isHard"] for c in mgr_conflicts))
+    other_member_id = next(c["memberId"] for c in mgr_conflicts if c["performer"] != "Test Performer 1")
+    created_conflict_id = None
+    try:
+        check(
+            "conflict end before start is rejected",
+            (await performer.post("/api/conflicts", json={"date": "2026-12-28", "startTime": "19:00", "endTime": "18:00", "isHard": True})).status_code == 422,
+        )
+        check(
+            "performer cannot add conflict for someone else",
+            (await performer.post("/api/conflicts", json={"memberId": other_member_id, "date": "2026-12-28", "startTime": "18:00", "endTime": "19:00", "isHard": True})).status_code == 403,
+        )
+        r = await performer.post(
+            "/api/conflicts",
+            json={"date": "2026-12-28", "startTime": "18:00", "endTime": "19:00", "isHard": False, "note": "Doctor"},
+        )
+        created_conflict_id = r.json().get("id")
+        check("performer creates soft conflict", r.status_code == 201 and r.json()["isHard"] is False and r.json()["note"] == "Doctor")
+        r = await performer.put(
+            f"/api/conflicts/{created_conflict_id}",
+            json={"date": "2026-12-28", "startTime": "18:00", "endTime": "19:30", "isHard": True, "note": "Updated"},
+        )
+        check(
+            "conflict update to hard appears in /api/conflicts",
+            r.status_code == 200 and r.json()["isHard"] is True and len((await manager.get("/api/conflicts")).json()) == 3,
+        )
+    finally:
+        if created_conflict_id:
+            r = await performer.delete(f"/api/conflicts/{created_conflict_id}")
+            check("conflict delete restores count", r.status_code == 204 and len((await manager.get("/api/conflicts")).json()) == 2)
+
+    # rehearsal slots CRUD
+    seeded_slots = (await performer.get("/api/slots")).json()
+    check("performer sees the 6 seeded slots", len(seeded_slots) == 6)
+    slot_body = {"date": "2026-12-29", "startTime": "18:00", "endTime": "19:30", "room": "Studio A"}
+    check("performer cannot create slots", (await performer.post("/api/slots", json=slot_body)).status_code == 403)
+    created_slot_id = None
+    try:
+        r = await manager.post("/api/slots", json=slot_body)
+        created_slot_id = r.json().get("id")
+        check("manager creates slot", r.status_code == 201 and r.json()["room"] == "Studio A")
+        check("duplicate slot is rejected", (await manager.post("/api/slots", json=slot_body)).status_code == 409)
+        r = await manager.put(f"/api/slots/{created_slot_id}", json={**slot_body, "room": "Black Box"})
+        check("manager updates slot", r.status_code == 200 and r.json()["room"] == "Black Box")
+    finally:
+        if created_slot_id:
+            r = await manager.delete(f"/api/slots/{created_slot_id}")
+            check("slot delete restores count", r.status_code == 204 and len((await manager.get("/api/slots")).json()) == 6)
+
+    # scenes CRUD
+    scene_body = {"sceneLabel": "2.2", "title": "Scene 2", "pageStart": 61, "pageEnd": 75, "estMinutes": 50}
+    check("performer cannot create scenes", (await performer.post("/api/scenes", json=scene_body)).status_code == 403)
+    check("invalid page range is rejected", (await manager.post("/api/scenes", json={**scene_body, "pageStart": 80, "pageEnd": 70})).status_code == 422)
+    check("duplicate scene label is rejected", (await manager.post("/api/scenes", json={**scene_body, "sceneLabel": "1.1"})).status_code == 409)
+    created_scene_uuid = None
+    temp_scene_rehearsal = str(uuid.uuid4())
+    try:
+        r = await manager.post("/api/scenes", json=scene_body)
+        created_scene_uuid = r.json().get("sceneUuid")
+        check("manager creates scene", r.status_code == 201 and r.json()["id"] == "2.2" and r.json()["estMinutes"] == 50)
+        r = await manager.put(f"/api/scenes/{created_scene_uuid}", json={**scene_body, "estMinutes": 40})
+        check("manager updates scene", r.status_code == 200 and r.json()["estMinutes"] == 40)
+        await manager.post(
+            "/api/rehearsals",
+            json={"id": temp_scene_rehearsal, "sceneId": "2.2", "date": "2026-12-29", "startTime": "18:00", "endTime": "19:00"},
+        )
+        check("scene with rehearsal cannot be deleted", (await manager.delete(f"/api/scenes/{created_scene_uuid}")).status_code == 409)
+    finally:
+        await manager.delete(f"/api/rehearsals/{temp_scene_rehearsal}")
+        if created_scene_uuid:
+            r = await manager.delete(f"/api/scenes/{created_scene_uuid}")
+            check("scene delete restores count", r.status_code == 204 and len((await manager.get("/api/scenes")).json()) == 3)
 
     # roster
     eligible = (await admin.get("/api/roster/members")).json()

@@ -7,6 +7,8 @@ import RosterPage from './pages/RosterPage'
 import AttendancePage from './pages/AttendancePage'
 import ReportsPage from './pages/ReportsPage'
 import RemindersPage from './pages/RemindersPage'
+import ConflictsPage from './pages/ConflictsPage'
+import ScenesAndSlotsPage from './pages/ScenesAndSlotsPage'
 import LoginPage from './pages/LoginPage'
 import RegisterPage, {
   type RegistrationData
@@ -16,7 +18,14 @@ import { api, login } from './api'
 import type { NewUser } from './components/AddUserForm'
 import type { Permission, StageHubUser } from './types/permissions'
 import type { ScheduledRehearsal } from './types/rehearsal'
-import type { RosterMember } from './types/roster'
+import type { RosterEligibleMember, RosterMember } from './types/roster'
+import type {
+  ConflictDetail,
+  ConflictInput,
+  RehearsalSlot,
+  RehearsalSlotInput,
+  SceneInput
+} from './types/scheduling'
 import type {
   PerformerConflict,
   RehearsalScene
@@ -27,6 +36,8 @@ const pagePermissions: Record<string, Permission> = {
   Dashboard: 'dashboard.view',
   Schedule: 'schedule.view',
   'Schedule Management': 'schedule.edit',
+  'Scenes & Slots': 'schedule.edit',
+  Conflicts: 'schedule.view',
   Roster: 'roster.view',
   Attendance: 'attendance.view',
   Reports: 'reports.view',
@@ -38,6 +49,9 @@ type Session = {
   user: StageHubUser
   scenes: RehearsalScene[]
   conflicts: PerformerConflict[]
+  conflictDetails: ConflictDetail[]
+  slots: RehearsalSlot[]
+  members: RosterEligibleMember[]
   roster: RosterMember[]
   rehearsals: ScheduledRehearsal[]
   users: StageHubUser[]
@@ -49,13 +63,16 @@ async function loadSession(): Promise<Session> {
   const can = (permission: Permission) =>
     user.permissions.includes(permission)
 
-  const [scenes, conflicts, roster, rehearsals, users] =
+  const [scenes, conflicts, conflictDetails, slots, members, roster, rehearsals, users] =
     await Promise.all([
       api<RehearsalScene[]>('/scenes'),
       api<PerformerConflict[]>('/conflicts'),
-      can('roster.view')
-        ? api<RosterMember[]>('/roster')
+      can('schedule.view') ? api<ConflictDetail[]>('/conflicts/detail') : [],
+      can('schedule.view') ? api<RehearsalSlot[]>('/slots') : [],
+      can('schedule.edit') || can('roster.edit')
+        ? api<RosterEligibleMember[]>('/roster/members')
         : [],
+      can('roster.view') ? api<RosterMember[]>('/roster') : [],
       can('schedule.view')
         ? api<ScheduledRehearsal[]>('/rehearsals')
         : [],
@@ -64,14 +81,7 @@ async function loadSession(): Promise<Session> {
         : []
     ])
 
-  return {
-    user,
-    scenes,
-    conflicts,
-    roster,
-    rehearsals,
-    users
-  }
+  return { user, scenes, conflicts, conflictDetails, slots, members, roster, rehearsals, users }
 }
 
 function showError(error: unknown) {
@@ -128,6 +138,42 @@ function App() {
     return save(() =>
       api(`/rehearsals/${rehearsalId}`, 'DELETE')
     )
+  }
+
+  function addConflict(conflict: ConflictInput) {
+    return save(() => api('/conflicts', 'POST', conflict))
+  }
+
+  function updateConflict(id: string, conflict: ConflictInput) {
+    return save(() => api(`/conflicts/${id}`, 'PUT', conflict))
+  }
+
+  function deleteConflict(id: string) {
+    return save(() => api(`/conflicts/${id}`, 'DELETE'))
+  }
+
+  function addScene(scene: SceneInput) {
+    return save(() => api('/scenes', 'POST', scene))
+  }
+
+  function updateScene(sceneUuid: string, scene: SceneInput) {
+    return save(() => api(`/scenes/${sceneUuid}`, 'PUT', scene))
+  }
+
+  function deleteScene(sceneUuid: string) {
+    return save(() => api(`/scenes/${sceneUuid}`, 'DELETE'))
+  }
+
+  function addSlot(slot: RehearsalSlotInput) {
+    return save(() => api('/slots', 'POST', slot))
+  }
+
+  function updateSlot(slotId: string, slot: RehearsalSlotInput) {
+    return save(() => api(`/slots/${slotId}`, 'PUT', slot))
+  }
+
+  function deleteSlot(slotId: string) {
+    return save(() => api(`/slots/${slotId}`, 'DELETE'))
   }
 
   async function generateSchedule(): Promise<boolean> {
@@ -282,6 +328,9 @@ function App() {
     user: currentUser,
     scenes,
     conflicts,
+    conflictDetails,
+    slots,
+    members,
     roster,
     rehearsals,
     users
@@ -335,11 +384,33 @@ function App() {
             roster={roster}
             rehearsalScenes={scenes}
             performerConflicts={conflicts}
+            slots={slots}
             onAddRehearsal={addRehearsal}
             onUpdateRehearsal={updateRehearsal}
             onDeleteRehearsal={deleteRehearsal}
             onGenerateSchedule={generateSchedule}
             onClearSolverSchedule={clearSolverSchedule}
+          />
+        ) : visiblePage === 'Scenes & Slots' ? (
+          <ScenesAndSlotsPage
+            scenes={scenes}
+            slots={slots}
+            onAddScene={addScene}
+            onUpdateScene={updateScene}
+            onDeleteScene={deleteScene}
+            onAddSlot={addSlot}
+            onUpdateSlot={updateSlot}
+            onDeleteSlot={deleteSlot}
+          />
+        ) : visiblePage === 'Conflicts' ? (
+          <ConflictsPage
+            conflicts={conflictDetails}
+            members={members}
+            currentUserName={currentUser.name}
+            canManageAll={currentUser.permissions.includes('schedule.edit')}
+            onAddConflict={addConflict}
+            onUpdateConflict={updateConflict}
+            onDeleteConflict={deleteConflict}
           />
         ) : visiblePage === 'Roster' ? (
           <RosterPage
