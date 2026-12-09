@@ -8,3 +8,4 @@ python-dotenv==1.2.4
 uvicorn==0.54.0          # serves app.api:app
 ortools==9.15.6755       # solver
 httpx==0.28.1            # scripts/verify_api.py
+reportlab==5.1.3

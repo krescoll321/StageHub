@@ -34,6 +34,8 @@ from app.db.services.membership import get_membership_async
 from app.db.services.solver_io import read_constraints, write_schedule
 from app.db.session import get_async_session
 from app.solver.scheduler import ScheduleInfeasibleError, solve_schedule
+from fastapi.responses import Response
+from app.report_pdf import generate_report_pdf
 
 # Mirrors frontend/src/types/permissions.ts; change both together.
 Permission = Literal[
@@ -1312,6 +1314,72 @@ async def list_reports(ctx: Ctx = Depends(require("reports.view"))):
         .order_by(Report.created_at.desc(), Report.id.desc())
     )
     return [report_to_out(r, rehearsal, name) for r, rehearsal, name in rows.all()]
+
+
+
+@api.get("/reports/{report_id}/pdf")
+async def download_report_pdf(
+    report_id: uuid.UUID,
+    ctx: Ctx = Depends(require("reports.view")),
+):
+    result = await ctx.session.execute(
+        select(Report, Rehearsal, NAME)
+        .join(
+            Rehearsal,
+            Rehearsal.id == Report.rehearsal_id,
+        )
+        .join(
+            ProductionMember,
+            ProductionMember.id == Report.author_id,
+        )
+        .join(
+            User,
+            User.id == ProductionMember.user_id,
+        )
+        .where(
+            Report.id == report_id,
+            Rehearsal.production_id == ctx.production_id,
+        )
+    )
+
+    row = result.one_or_none()
+
+    if row is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Report not found.",
+        )
+
+    report, rehearsal, author = row
+
+    report_data = report_to_out(
+        report,
+        rehearsal,
+        author,
+    ).model_dump()
+
+    pdf = await run_in_threadpool(
+        generate_report_pdf,
+        report_data,
+    )
+
+    filename = (
+        f"StageHub-Rehearsal-Report-"
+        f"{report_data['date']}-"
+        f"{str(report_id)[:8]}.pdf"
+    )
+
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{filename}"'
+            ),
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @api.post("/rehearsals/{rehearsal_id}/reports", response_model=ReportOut, status_code=201)

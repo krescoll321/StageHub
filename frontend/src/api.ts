@@ -1,3 +1,4 @@
+
 const SERVER_UNREACHABLE =
   'Cannot reach the server. Make sure the backend is running.'
 
@@ -9,7 +10,6 @@ async function request(input: string, init?: RequestInit): Promise<Response> {
   }
 }
 
-// Calls the backend through the dev proxy; the login cookie rides along automatically.
 export async function api<T = void>(
   path: string,
   method = 'GET',
@@ -17,8 +17,12 @@ export async function api<T = void>(
 ): Promise<T> {
   const response = await request(`/api${path}`, {
     method,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body)
+    headers: body === undefined
+      ? undefined
+      : { 'Content-Type': 'application/json' },
+    body: body === undefined
+      ? undefined
+      : JSON.stringify(body)
   })
 
   if (!response.ok) {
@@ -33,14 +37,18 @@ export async function api<T = void>(
     )
   }
 
-  return response.status === 204 ? (undefined as T) : response.json()
+  return response.status === 204
+    ? (undefined as T)
+    : response.json()
 }
 
 export async function login(email: string, password: string) {
-  // the login route takes form fields, not JSON
   const response = await request('/api/auth/login', {
     method: 'POST',
-    body: new URLSearchParams({ username: email, password })
+    body: new URLSearchParams({
+      username: email,
+      password
+    })
   })
 
   if (!response.ok) {
@@ -51,6 +59,43 @@ export async function login(email: string, password: string) {
     ) {
       throw new Error('Invalid email or password.')
     }
+
     throw new Error(SERVER_UNREACHABLE)
   }
+}
+
+export async function downloadPdf(
+  path: string,
+  filename: string
+): Promise<void> {
+  const response = await request(`/api${path}`)
+
+  if (!response.ok) {
+    const error = await response.json().catch(() => null)
+
+    throw new Error(
+      typeof error?.detail === 'string'
+        ? error.detail
+        : 'Unable to download the report.'
+    )
+  }
+
+  const contentType = response.headers.get('content-type')
+
+  if (!contentType?.includes('application/pdf')) {
+    throw new Error('The server did not return a valid PDF.')
+  }
+
+  const blob = await response.blob()
+  const url = URL.createObjectURL(blob)
+
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
