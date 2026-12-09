@@ -279,26 +279,23 @@ useEffect(() => {
     email: string,
     password: string
   ) {
-    try {
-      await login(email.trim().toLowerCase(), password)
+    await login(email.trim().toLowerCase(), password)
 
-      const next = await loadSession()
+    const next = await loadSession()
 
-      setSession(next)
-      setAuthPage('login')
+    setSession(next)
+    setAuthPage('login')
 
-      const firstAllowedPage =
-        Object.keys(pagePermissions).find(page =>
-          next.user.permissions.includes(
-            pagePermissions[page]
-          )
-        ) ?? 'Dashboard'
+    const firstAllowedPage =
+      Object.keys(pagePermissions).find(page =>
+        next.user.permissions.includes(
+          pagePermissions[page]
+        )
+      ) ?? 'Dashboard'
 
-      setCurrentPage(firstAllowedPage)
-    } catch (error) {
-      showError(error)
-    }
+    setCurrentPage(firstAllowedPage)
   }
+
 
   async function handleLogout() {
     await api('/auth/logout', 'POST').catch(() => {})

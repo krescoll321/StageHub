@@ -232,3 +232,112 @@
 .registration-success .login-button {
   margin-top: 12px;
 }
+
+
+.login-card {
+  border-top: 4px solid #f47920;
+}
+
+.login-brand {
+  display: block;
+  margin-bottom: 8px;
+  color: #b8530e;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 2px;
+}
+
+.login-header h1 {
+  margin-top: 0;
+  color: #222222;
+}
+
+.login-header p {
+  margin-bottom: 0;
+}
+
+.login-password-wrapper {
+  position: relative;
+  width: 100%;
+}
+
+.login-password-wrapper input {
+  padding-right: 65px;
+}
+
+.login-password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+  padding: 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #666666;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.login-password-toggle:hover {
+  color: #b8530e;
+}
+
+.login-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: #b84316;
+}
+
+.login-button:hover:not(:disabled) {
+  background: #9e3510;
+}
+
+.login-secondary-button {
+  border-color: #b8530e;
+  color: #b8530e;
+}
+
+.login-card button:focus-visible {
+  outline: 2px solid #b8530e;
+  outline-offset: 3px;
+}
+
+.login-field input:disabled {
+  background: #f5f5f5;
+  cursor: not-allowed;
+}
+
+.login-password-toggle:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.login-spinner {
+  width: 15px;
+  height: 15px;
+  box-sizing: border-box;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  border-top-color: white;
+  border-radius: 50%;
+  animation: login-spin 0.7s linear infinite;
+}
+
+@keyframes login-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-spinner {
+    animation: none;
+  }
+
+  .login-card button {
+    transition: none;
+  }
+}

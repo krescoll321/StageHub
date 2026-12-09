@@ -1,6 +1,5 @@
-
 const SERVER_UNREACHABLE =
-  'Cannot reach the server. Make sure the backend is running.'
+  'Unable to connect to Stage Hub. Please try again shortly.'
 
 async function request(input: string, init?: RequestInit): Promise<Response> {
   try {
@@ -42,7 +41,10 @@ export async function api<T = void>(
     : response.json()
 }
 
-export async function login(email: string, password: string) {
+export async function login(
+  email: string,
+  password: string
+): Promise<void> {
   const response = await request('/api/auth/login', {
     method: 'POST',
     body: new URLSearchParams({
@@ -60,7 +62,23 @@ export async function login(email: string, password: string) {
       throw new Error('Invalid email or password.')
     }
 
-    throw new Error(SERVER_UNREACHABLE)
+    if (response.status === 403) {
+      throw new Error('Unable to sign in with this account.')
+    }
+
+    if (response.status === 429) {
+      throw new Error(
+        'Too many sign-in attempts. Please try again later.'
+      )
+    }
+
+    if (response.status >= 500) {
+      throw new Error(SERVER_UNREACHABLE)
+    }
+
+    throw new Error(
+      'Unable to sign in. Please try again.'
+    )
   }
 }
 
