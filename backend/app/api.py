@@ -1145,25 +1145,58 @@ async def delete_rehearsal(rehearsal_id: uuid.UUID, ctx: Ctx = Depends(require("
     await ctx.session.commit()
 
 
+
 async def rehearsal_attendance_cast(
     s: AsyncSession, pid: uuid.UUID, rehearsal_id: uuid.UUID
 ) -> list[tuple[uuid.UUID, str, str]]:
-    """Return the actual cast of this rehearsal, including manually created ones."""
     await get_rehearsal(s, pid, rehearsal_id)
+
     rows = await s.execute(
         select(ProductionMember.id, NAME, Character.name)
         .select_from(RehearsalScene)
-        .join(SceneCharacter, SceneCharacter.scene_id == RehearsalScene.scene_id)
-        .join(Character, Character.id == SceneCharacter.character_id)
-        .join(Casting, Casting.character_id == Character.id)
-        .join(ProductionMember, ProductionMember.id == Casting.member_id)
-        .join(User, User.id == ProductionMember.user_id)
-        .where(RehearsalScene.rehearsal_id == rehearsal_id)
+        .join(
+            SceneCharacter,
+            SceneCharacter.scene_id == RehearsalScene.scene_id,
+        )
+        .join(
+            Character,
+            Character.id == SceneCharacter.character_id,
+        )
+        .join(
+            Casting,
+            Casting.character_id == Character.id,
+        )
+        .join(
+            ProductionMember,
+            ProductionMember.id == Casting.member_id,
+        )
+        .join(
+            User,
+            User.id == ProductionMember.user_id,
+        )
+        .where(
+            RehearsalScene.rehearsal_id == rehearsal_id,
+            ProductionMember.production_id == pid,
+        )
         .order_by(NAME, Character.name)
         .distinct()
     )
-    return list(rows.all())
 
+    performers: dict[uuid.UUID, tuple[str, list[str]]] = {}
+
+    for member_id, name, character in rows.all():
+        if member_id not in performers:
+            performers[member_id] = (name, [])
+
+        characters = performers[member_id][1]
+
+        if character not in characters:
+            characters.append(character)
+
+    return [
+        (member_id, name, ", ".join(characters))
+        for member_id, (name, characters) in performers.items()
+    ]
 
 @api.get(
     "/rehearsals/{rehearsal_id}/attendance",
