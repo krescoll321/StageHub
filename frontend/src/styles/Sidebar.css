@@ -1,22 +1,28 @@
 
-/* Stage Hub Sidebar */
-
 .sidebar {
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   box-sizing: border-box;
   width: 240px;
-  min-height: 100vh;
-  padding: 28px 20px;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  padding: 28px 18px 20px;
   background-color: #222222;
   color: white;
   border-right: 4px solid #f47920;
+  overflow: hidden;
 }
 
 /* Branding */
 
 .sidebar-brand {
-  margin-bottom: 32px;
+  flex-shrink: 0;
+  margin-bottom: 28px;
 }
 
 .sidebar-brand span {
@@ -41,25 +47,48 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  min-height: 0;
+  padding: 4px;
+  margin: -4px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: #555555 transparent;
+}
+
+.sidebar-nav::-webkit-scrollbar {
+  width: 5px;
+}
+
+.sidebar-nav::-webkit-scrollbar-thumb {
+  background-color: #555555;
+  border-radius: 10px;
+}
+
+.sidebar-nav::-webkit-scrollbar-track {
+  background-color: transparent;
 }
 
 .sidebar-nav button {
+  flex-shrink: 0;
   width: 100%;
+  box-sizing: border-box;
   padding: 12px 14px;
   border: none;
   border-radius: 6px;
   background-color: transparent;
   color: #ededed;
   text-align: left;
-  font-size: 15px;
+  font-size: 14px;
+  line-height: 1.4;
   cursor: pointer;
   transition: background-color 0.2s, color 0.2s;
 }
 
 .sidebar-nav button:hover {
-  background-color: #424242;
-  color: #f47920;
+  background-color: #383838;
+  color: #f9a66c;
 }
 
 .sidebar-nav button.active,
@@ -69,11 +98,12 @@
   font-weight: 700;
 }
 
-/* Account Section */
+/* Account */
 
 .sidebar-footer {
-  margin-top: auto;
-  padding-top: 20px;
+  flex-shrink: 0;
+  margin-top: 20px;
+  padding-top: 18px;
   border-top: 1px solid #444444;
 }
 
@@ -94,64 +124,165 @@
   border-radius: 50%;
   background-color: #f47920;
   color: #222222;
+  font-size: 16px;
   font-weight: 700;
 }
 
 .sidebar-user-info {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
 }
 
 .sidebar-user-info strong {
+  overflow: hidden;
   color: white;
-  font-size: 14px;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sidebar-user-info span {
-  color: #aaaaaa;
+  color: #bbbbbb;
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .sidebar-logout {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  box-sizing: border-box;
   width: 100%;
   padding: 11px 14px;
   border: 1px solid #555555;
-  border-radius: 8px;
+  border-radius: 6px;
   background-color: transparent;
   color: white;
-  font-size: 14px;
+  font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
   transition: background-color 0.2s, border-color 0.2s;
 }
 
 .sidebar-logout:hover {
-  background-color: #333333;
+  background-color: #383838;
   border-color: #f47920;
 }
 
-/* Responsive Sidebar */
+.sidebar-logout svg {
+  flex-shrink: 0;
+}
+
+.sidebar button:focus-visible {
+  outline: 2px solid #f9a66c;
+  outline-offset: 2px;
+}
+
+/* Short screens */
+
+@media (max-height: 850px) and (min-width: 801px) {
+  .sidebar {
+    padding-top: 22px;
+    padding-bottom: 16px;
+  }
+
+  .sidebar-brand {
+    margin-bottom: 20px;
+  }
+
+  .sidebar-nav {
+    gap: 4px;
+  }
+
+  .sidebar-nav button {
+    padding: 10px 12px;
+  }
+
+  .sidebar-footer {
+    margin-top: 14px;
+    padding-top: 14px;
+  }
+
+  .sidebar-user {
+    margin-bottom: 12px;
+  }
+}
+
+/* Mobile layout */
 
 @media (max-width: 800px) {
   .sidebar {
+    position: relative;
+    top: auto;
+    align-self: stretch;
     width: 100%;
-    min-height: auto;
+    height: auto;
+    min-height: 0;
+    padding: 20px;
     border-right: none;
     border-bottom: 4px solid #f47920;
+    overflow: visible;
+  }
+
+  .sidebar-brand {
+    margin-bottom: 20px;
   }
 
   .sidebar-nav {
     flex: initial;
     flex-direction: row;
     flex-wrap: wrap;
+    gap: 6px;
+    overflow: visible;
   }
 
   .sidebar-nav button {
     width: auto;
+    padding: 10px 12px;
+    font-size: 13px;
   }
 
   .sidebar-footer {
-    margin-top: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-top: 20px;
+    padding-top: 16px;
+  }
+
+  .sidebar-user {
+    flex: 1;
+    min-width: 0;
+    margin-bottom: 0;
+  }
+
+  .sidebar-logout {
+    flex-shrink: 0;
+    width: auto;
+  }
+}
+
+@media (max-width: 380px) {
+  .sidebar {
+    padding: 16px;
+  }
+
+  .sidebar-footer {
+    flex-wrap: wrap;
+  }
+
+  .sidebar-logout {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar button {
+    transition: none;
   }
 }

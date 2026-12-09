@@ -95,7 +95,13 @@ function showError(error: unknown) {
 function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [checking, setChecking] = useState(true)
-  const [currentPage, setCurrentPage] = useState('Dashboard')
+  const [currentPage, setCurrentPage] = useState(
+  () => sessionStorage.getItem('stagehub.currentPage') || 'Dashboard'
+)
+
+useEffect(() => {
+  sessionStorage.setItem('stagehub.currentPage', currentPage)
+}, [currentPage])
 
   const [authPage, setAuthPage] =
     useState<'login' | 'register'>('login')
@@ -302,9 +308,24 @@ function App() {
     setAuthPage('login')
   }
 
-  if (checking) {
-    return null
-  }
+ if (checking) {
+  return (
+    <div className="session-loading">
+      <div className="session-loading-brand">
+        ISU THEATRE
+      </div>
+
+      <h1>Stage Hub</h1>
+
+      <div
+        className="session-loading-spinner"
+        aria-hidden="true"
+      />
+
+      <p role="status">Loading your workspace…</p>
+    </div>
+  )
+}
 
   if (!session) {
     if (authPage === 'register') {
@@ -373,6 +394,11 @@ function App() {
           <DashboardPage
             rehearsalScenes={scenes}
             performerConflicts={conflicts}
+            rehearsals={rehearsals}
+            roster={roster}
+            currentUser={currentUser}
+            allowedPages={allowedPages}
+            onPageChange={handlePageChange}
           />
         ) : visiblePage === 'Schedule' ? (
           <SchedulePage
