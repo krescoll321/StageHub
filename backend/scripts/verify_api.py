@@ -346,22 +346,43 @@ async def run_checks(anon, admin, manager, performer):
     # roster
     eligible = (await admin.get("/api/roster/members")).json()
     check("roster members endpoint returns the 5 production members", len(eligible) == 5)
+
     original = (await admin.get("/api/roster")).json()
     check("roster has four members", len(original) == 4 and original[0]["performer"] == "Test Performer 1")
     check("manager cannot edit the roster", (await manager.put("/api/roster", json=original)).status_code == 403)
     check("roster scene ids", {m["character"]: m["sceneIds"] for m in original}["Evan Hansen"] == ["1.1", "1.2", "2.1"])
 
-    changed = [{**m, "sceneIds": ["1.1", "2.1"]} if m["character"] == "Zoe Murphy" else m for m in original]
+    changed = [
+        {**m, "sceneIds": ["1.1", "2.1"]}
+        if m["character"] == "Zoe Murphy"
+        else m
+        for m in original
+    ]
+
+    member2 = next(
+        m["memberId"]
+        for m in original
+        if m["performer"] == "Test Performer 2"
+    )
+
     added = changed + [
-        {"id": str(uuid.uuid4()), "memberId": eligible[1]["id"], "performer": eligible[1]["name"], "character": "Jared Kleinman", "sceneIds": ["1.2"]}
+        {
+            "id": str(uuid.uuid4()),
+            "memberId": member2,
+            "performer": "Test Performer 2",
+            "character": "Jared Kleinman",
+            "sceneIds": ["1.2"],
+        }
     ]
     try:
-        check("unknown performer is rejected", (await admin.put("/api/roster", json=original + [{"id": str(uuid.uuid4()), "performer": "Nobody", "character": "Evan Hansen", "sceneIds": ["1.1"]}])).status_code == 422)
+        check("unknown performer is rejected", (await admin.put("/api/roster", json=original + [{"id": str(uuid.uuid4()), "memberId": str(uuid.uuid4()), "performer": "Nobody", "character": "Evan Hansen", "sceneIds": ["1.1"]}])).status_code == 422)
         check("unknown scene is rejected", (await admin.put("/api/roster", json=[{**original[0], "sceneIds": ["9.9"]}])).status_code == 422)
         check("same person twice as one character is rejected", (await admin.put("/api/roster", json=original + [{**original[0], "id": str(uuid.uuid4())}])).status_code == 422)
         check("rejected edits changed nothing", (await admin.get("/api/roster")).json() == original)
 
         r = await admin.put("/api/roster", json=added)
+        if r.status_code != 200:
+            raise RuntimeError(f"Roster edit failed: {r.status_code} {r.text}")
         out = r.json()
         zoe = next(m for m in out if m["character"] == "Zoe Murphy")
         check("roster edit and add", r.status_code == 200 and len(out) == 5 and zoe["sceneIds"] == ["1.1", "2.1"])
@@ -381,15 +402,13 @@ async def run_checks(anon, admin, manager, performer):
         check("unchanged save with a same-name member succeeds", r.status_code == 200)
         check("unchanged save keeps the original player", player_of("Evan Hansen") == evan_before)
 
-        to_twin = [{**m, "performer": "Test Performer 1"} if m["character"] == "Heidi Hansen" else m for m in original]
+        to_twin = [{**m, "memberId": str(twin_member), "performer": "Test Performer 1"} if m["character"] == "Heidi Hansen" else m for m in original]
         r = await admin.put("/api/roster", json=to_twin)
-        check(
-            "an ambiguous name is rejected and names the clash",
-            r.status_code == 422 and "More than one" in r.json()["detail"] and "Test Performer 1" in r.json()["detail"],
-        )
+        check("same-name member selected by ID", r.status_code == 200 and any(m["character"] == "Heidi Hansen" and m["memberId"] == str(twin_member) for m in r.json()))
+        check("original Evan casting unchanged", player_of("Evan Hansen") == evan_before)
     finally:
-        remove_same_name_member(twin_user, twin_member, "Test Performer 1")
         r = await admin.put("/api/roster", json=original)
+        remove_same_name_member(twin_user, twin_member, "Test Performer 1")
     check("same-name test undone", r.status_code == 200 and r.json() == original and player_of("Evan Hansen") == evan_before)
 
     # users and permissions
@@ -432,15 +451,32 @@ async def run_checks(anon, admin, manager, performer):
     check("admin still intact", (await admin.get("/api/me")).json()["permissions"] == ALL_PERMISSIONS)
 
 
+def set_membership(email, role, permissions):
+    with session_scope() as session:
+        member = session.execute(
+            select(ProductionMember).join(User, User.id == ProductionMember.user_id)
+            .where(User.email == email)
+        ).scalar_one()
+        member.role = role
+        member.permissions = permissions
+
+
 async def main():
     clients = [new_client()]
     for email in ("admin@stagehub.com", "manager@stagehub.com", "performer@stagehub.com"):
         clients.append(await login(email))
+    originals = {email: stored(email) for email in ("manager@stagehub.com", "performer@stagehub.com")}
     try:
+        set_membership("manager@stagehub.com", "stage_manager", None)
+        set_membership("performer@stagehub.com", "cast", None)
         await run_checks(*clients)
     finally:
-        for client in clients:
-            await client.aclose()
+        try:
+            for email, (role, permissions) in originals.items():
+                set_membership(email, role, permissions)
+        finally:
+            for client in clients:
+                await client.aclose()
 
     if failures:
         print(f"{failures} check(s) failed")

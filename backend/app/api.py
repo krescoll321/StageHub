@@ -1,11 +1,14 @@
-import datetime as dt
+﻿import datetime as dt
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import Annotated, Literal, get_args
 
+
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
-from pydantic import BaseModel, StringConstraints, model_validator
+from pydantic import BaseModel, EmailStr, StringConstraints, model_validator
+from fastapi_users.password import PasswordHelper
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import and_, delete, func, insert, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
@@ -89,6 +92,46 @@ class UserPatch(BaseModel):
     role: UserRole | None = None
     permissions: list[Permission] | None = None
 
+class PendingRegistration(BaseModel):
+    id: str
+    name: str
+    email: str
+    isVerified: bool
+    createdAt: str
+
+
+class RegistrationApproval(BaseModel):
+    role: UserRole = "Performer"
+
+class UserCreate(BaseModel):
+    name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
+    ]
+    email: EmailStr
+    password: Annotated[
+        str, StringConstraints(min_length=12, max_length=128)
+    ]
+    role: UserRole = "Performer"
+
+class UserRegistration(BaseModel):
+    name: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True,
+            min_length=1,
+            max_length=100
+        )
+    ]
+
+    email: EmailStr
+
+    password: Annotated[
+        str,
+        StringConstraints(
+            min_length=12,
+            max_length=128
+        )
+    ]
 
 class CastMember(BaseModel):
     character: str
@@ -983,6 +1026,60 @@ async def sync_rehearsal_calls(
             )
         )
 
+@api.post("/auth/register", status_code=201)
+async def register_user(
+    body: UserRegistration,
+    session: AsyncSession = Depends(get_async_session)
+):
+    email = str(body.email).strip().lower()
+    domain = email.rsplit("@", 1)[-1]
+
+    if domain not in {"gmail.com", "isu.edu"}:
+        raise HTTPException(
+            422,
+            "Please register using a Gmail or ISU email address."
+        )
+
+    existing = await session.scalar(
+        select(User.id).where(
+            func.lower(User.email) == email
+        )
+    )
+
+    if existing is not None:
+        raise HTTPException(
+            409,
+            "An account with this email already exists."
+        )
+
+    user = User(
+        id=uuid.uuid4(),
+        email=email,
+        full_name=body.name,
+        hashed_password=PasswordHelper().hash(body.password),
+        is_active=False,
+        is_verified=False,
+        is_superuser=False,
+        account_status="pending"
+    )
+
+    session.add(user)
+
+    try:
+        await session.commit()
+
+    except IntegrityError as exc:
+        await session.rollback()
+
+        raise HTTPException(
+            409,
+            "The account could not be registered."
+        ) from exc
+
+    return {
+        "message": "Registration submitted successfully.",
+        "account_status": "pending"
+    }
 
 @api.post("/rehearsals", response_model=RehearsalOut, status_code=201)
 async def create_rehearsal(body: RehearsalIn, ctx: Ctx = Depends(require("schedule.edit"))):
@@ -1247,11 +1344,255 @@ async def create_report(
     await ctx.session.refresh(report)
     return report_to_out(report, rehearsal, ctx.user.full_name or ctx.user.email)
 
+@api.get("/users/pending", response_model=list[PendingRegistration])
+async def get_pending_registrations(
+    ctx: Ctx = Depends(require("users.manage"))
+):
+    if not ctx.user.is_superuser:
+        raise HTTPException(
+            403, "Only administrators can review registrations."
+        )
+
+    users = await ctx.session.scalars(
+        select(User)
+        .where(
+            User.account_status == "pending",
+            User.is_active.is_(False),
+            User.is_superuser.is_(False)
+        )
+        .order_by(User.created_at)
+    )
+
+    return [
+        PendingRegistration(
+            id=str(user.id),
+            name=user.full_name or user.email,
+            email=user.email,
+            isVerified=user.is_verified,
+            createdAt=user.created_at.isoformat()
+        )
+        for user in users
+    ]
+
+@api.post(
+    "/users/{user_id}/approve",
+    response_model=StageHubUser
+)
+async def approve_registration(
+    user_id: uuid.UUID,
+    body: RegistrationApproval,
+    ctx: Ctx = Depends(require("users.manage"))
+):
+    if not ctx.user.is_superuser:
+        raise HTTPException(
+            403, "Only administrators can approve registrations."
+        )
+
+    if body.role not in ROLE_OF:
+        raise HTTPException(
+            422, "Select a valid non-administrator role."
+        )
+
+    s, pid = ctx.session, ctx.production_id
+
+    user = await s.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+    )
+
+    if user is None:
+        raise HTTPException(404, "Registration not found.")
+
+    if (
+        user.account_status != "pending"
+        or user.is_active
+        or user.is_superuser
+    ):
+        raise HTTPException(
+            409, "This account is not pending approval."
+        )
+
+    if not user.is_verified:
+        raise HTTPException(
+            409, "The email address must be verified before approval."
+        )
+
+    existing_member = await s.scalar(
+        select(ProductionMember.id)
+        .where(ProductionMember.user_id == user.id)
+    )
+
+    if existing_member is not None:
+        raise HTTPException(
+            409, "This account already has a production membership."
+        )
+
+    member = ProductionMember(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        production_id=pid,
+        role=ROLE_OF[body.role]
+    )
+
+    s.add(member)
+
+    user.is_active = True
+    user.account_status = "active"
+
+    try:
+        await s.commit()
+    except IntegrityError as exc:
+        await s.rollback()
+        raise HTTPException(
+            409, "The registration could not be approved."
+        ) from exc
+
+    return to_user(user, member)
+
+
+@api.post("/users/{user_id}/reject")
+async def reject_registration(
+    user_id: uuid.UUID,
+    ctx: Ctx = Depends(require("users.manage")),
+):
+    if not ctx.user.is_superuser:
+        raise HTTPException(403, "Only administrators can reject registrations.")
+
+    s = ctx.session
+    user = await s.scalar(
+        select(User).where(User.id == user_id).with_for_update()
+    )
+
+    if user is None:
+        raise HTTPException(404, "Registration not found.")
+
+    if user.account_status != "pending" or user.is_active or user.is_superuser:
+        raise HTTPException(409, "This account is not pending approval.")
+
+    user.is_active = False
+    user.account_status = "removed"
+    await s.commit()
+
+    return {
+        "message": "Registration rejected successfully.",
+        "account_status": "removed",
+    }
+
 
 @api.get("/users", response_model=list[StageHubUser])
 async def get_users(ctx: Ctx = Depends(require("users.manage"))):
-    return [to_user(u, m) for u, m in await production_users(ctx.session, ctx.production_id)]
+    return [
+        to_user(u, m)
+        for u, m in await production_users(
+            ctx.session, ctx.production_id
+        )
+        if u.is_active
+    ]
 
+@api.post("/users", response_model=StageHubUser, status_code=201)
+async def create_user(
+    body: UserCreate,
+    ctx: Ctx = Depends(require("users.manage")),
+):
+    if not ctx.user.is_superuser:
+        raise HTTPException(
+            403, "Only administrators can create accounts."
+        )
+
+    s, pid = ctx.session, ctx.production_id
+    email = str(body.email).strip().lower()
+
+    existing = await s.scalar(
+        select(User.id).where(func.lower(User.email) == email)
+    )
+
+    if existing is not None:
+        raise HTTPException(
+            409, "An account with this email already exists."
+        )
+
+    user = User(
+        id=uuid.uuid4(),
+        email=email,
+        full_name=body.name,
+        hashed_password=PasswordHelper().hash(body.password),
+        is_active=True,
+        is_verified=False,
+        is_superuser=body.role == "Administrator",
+    )
+
+    s.add(user)
+    member = None
+
+    try:
+        await s.flush()
+
+        if body.role != "Administrator":
+            member = ProductionMember(
+                id=uuid.uuid4(),
+                user_id=user.id,
+                production_id=pid,
+                role=ROLE_OF[body.role],
+            )
+
+            s.add(member)
+
+        await s.commit()
+
+    except IntegrityError as exc:
+        await s.rollback()
+        raise HTTPException(
+            409, "The account could not be created due to a database conflict."
+        ) from exc
+
+    return to_user(user, member)
+
+@api.delete("/users/{user_id}", status_code=204)
+async def remove_user(
+    user_id: uuid.UUID,
+    ctx: Ctx = Depends(require("users.manage"))
+):
+    if not ctx.user.is_superuser:
+        raise HTTPException(
+            403, "Only administrators can remove users."
+        )
+
+    if user_id == ctx.user.id:
+        raise HTTPException(
+            400, "You cannot remove your own account."
+        )
+
+    s, pid = ctx.session, ctx.production_id
+    rows = await production_users(s, pid)
+
+    found = next(
+        ((u, m) for u, m in rows if u.id == user_id),
+        None
+    )
+
+    if found is None:
+        raise HTTPException(404, "User not found.")
+
+    user, member = found
+
+    if user.is_superuser:
+        others = [
+            u for u, m in rows
+            if u.is_superuser
+            and u.is_active
+            and u.id != user.id
+            and "users.manage" in permissions_of(u, m)
+        ]
+
+        if not others:
+            raise HTTPException(
+                409, "The last administrator cannot be removed."
+            )
+
+    user.is_active = False
+    user.account_status = "removed"
+    await s.commit()
 
 @api.patch("/users/{user_id}", response_model=StageHubUser)
 async def patch_user(

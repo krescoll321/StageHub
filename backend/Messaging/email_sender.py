@@ -1,37 +1,46 @@
+
 import os
+import ssl
 import smtplib
 from email.message import EmailMessage
 
 from dotenv import load_dotenv
 
-load_dotenv()  # backend/.env
+load_dotenv()
 
-def send_email_notification(target_email, message_text):
-    """Sends an automated email notification using Gmail's SMTP server."""
 
-    # 1. Credentials come from backend/.env
-    sender_email = os.environ["GMAIL_SENDER"] # The account you made the App Password with
-    app_password = os.environ["GMAIL_APP_PASSWORD"] # The 16-letter App Password
-    
-    # 2. Build the email
+def send_email(target_email: str, subject: str, message_text: str) -> None:
+    sender_email = os.getenv("GMAIL_SENDER")
+    app_password = os.getenv("GMAIL_APP_PASSWORD")
+
+    if not sender_email or not app_password:
+        raise RuntimeError("Email service is not configured.")
+
     msg = EmailMessage()
     msg.set_content(message_text)
-    msg['Subject'] = "Rehearsal Reminder"
-    msg['From'] = sender_email
-    msg['To'] = target_email
-    
-    # 3. Connect to Google's server and send
-    try:
-        # Port 465 is the standard secure port for Gmail SMTP
-        server = smtplib.SMTP_SSL('smtp.gmail.com', 465)
+    msg["Subject"] = subject
+    msg["From"] = sender_email
+    msg["To"] = target_email
+
+    context = ssl.create_default_context()
+
+    with smtplib.SMTP_SSL(
+        "smtp.gmail.com",
+        465,
+        context=context,
+        timeout=15,
+    ) as server:
         server.login(sender_email, app_password)
         server.send_message(msg)
-        server.quit()
-        
-        print(f"  -> Email sent successfully to {target_email}!")
-        
-    except Exception as e:
-        print(f"  -> Failed to send email to {target_email}: {e}")
 
-target_user = "krescoll@isu.edu"
-send_email_notification(target_user, "You are late for rehearsal! Please inform the director immediately.")
+
+def send_email_notification(target_email: str, message_text: str):
+    try:
+        send_email(
+            target_email,
+            "Rehearsal Reminder",
+            message_text,
+        )
+        print(f"Email sent successfully to {target_email}!")
+    except Exception as exc:
+        print(f"Failed to send rehearsal reminder: {exc}")
