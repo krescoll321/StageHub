@@ -1,6 +1,6 @@
 # Browser tests
 
-`test_app.py` opens the website in a hidden browser and clicks through it the way a person would: signing in as different users, scheduling a rehearsal, changing someone's permissions. It has 33 checks.
+`test_app.py` opens the website in a hidden browser and clicks through it the way a person would: signing in as Stage Manager, Performer, and Administrator; creating and deleting manual rehearsals; recording attendance, previewing reminders, and saving reports; running and clearing the OR-Tools schedule generator; managing scenes, rehearsal slots, and performer conflicts; and updating user roles and permission overrides.
 
 GitHub runs it automatically on every pull request (the check is called `e2e`), using a brand new database each time.
 
