@@ -36,6 +36,7 @@ from app.db.session import get_async_session
 from app.solver.scheduler import ScheduleInfeasibleError, solve_schedule
 from fastapi.responses import Response
 from app.report_pdf import generate_report_pdf
+import os
 
 # Mirrors frontend/src/types/permissions.ts; change both together.
 Permission = Literal[
@@ -519,7 +520,7 @@ async def me(ctx: Ctx = Depends(get_ctx)):
 
 
 @api.get("/scenes", response_model=list[SceneOut])
-async def scenes(ctx: Ctx = Depends(get_ctx)):
+async def scenes(ctx: Ctx = Depends(require("schedule.view"))):
     return list((await load_scenes(ctx.session, ctx.production_id)).values())
 
 
@@ -634,7 +635,7 @@ def conflict_to_detail(c: Conflict, performer_name: str) -> ConflictDetailOut:
 
 
 @api.get("/conflicts", response_model=list[ConflictOut])
-async def conflicts(ctx: Ctx = Depends(get_ctx)):
+async def conflicts(ctx: Ctx = Depends(require("schedule.view"))):
     # only hard conflicts: the UI treats every row here as "cannot schedule"
     rows = await ctx.session.execute(
         select(NAME, Conflict.conflict_date, Conflict.start_time, Conflict.end_time)
@@ -872,13 +873,17 @@ async def get_roster_members(
 ):
     if "roster.edit" not in ctx.permissions and "schedule.edit" not in ctx.permissions:
         raise HTTPException(403, "You don't have permission to do that.")
+
     s, pid = ctx.session, ctx.production_id
 
     rows = await s.execute(
         select(ProductionMember.id, NAME)
         .select_from(ProductionMember)
         .join(User, User.id == ProductionMember.user_id)
-        .where(ProductionMember.production_id == pid)
+        .where(
+            ProductionMember.production_id == pid,
+            User.is_active.is_(True)
+        )
         .order_by(NAME)
     )
 
@@ -1033,6 +1038,11 @@ async def register_user(
     body: UserRegistration,
     session: AsyncSession = Depends(get_async_session)
 ):
+    if os.getenv("ALLOW_PUBLIC_REGISTRATION", "false").strip().lower() != "true":
+        raise HTTPException(
+            403,
+            "Public registration is currently unavailable. Please contact your administrator."
+        )
     email = str(body.email).strip().lower()
     domain = email.rsplit("@", 1)[-1]
 
@@ -1718,6 +1728,12 @@ async def patch_user(
     else:
         permissions = ROLE_PERMISSIONS[target]
 
+    if not ctx.user.is_superuser:
+        if not set(permissions).issubset(set(ctx.permissions)):
+            raise HTTPException(
+                403,
+                "You cannot grant permissions you do not have."
+            )
     # never leave the show without an administrator who can manage users
     manages_now = user.is_superuser and "users.manage" in permissions_of(user, member)
     manages_after = target == "Administrator" and "users.manage" in permissions
