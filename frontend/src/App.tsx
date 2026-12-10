@@ -65,8 +65,8 @@ async function loadSession(): Promise<Session> {
 
   const [scenes, conflicts, conflictDetails, slots, members, roster, rehearsals, users] =
     await Promise.all([
-      api<RehearsalScene[]>('/scenes'),
-      api<PerformerConflict[]>('/conflicts'),
+      can('schedule.view') ? api<RehearsalScene[]>('/scenes') : [],
+      can('schedule.view') ? api<PerformerConflict[]>('/conflicts') : [],
       can('schedule.view') ? api<ConflictDetail[]>('/conflicts/detail') : [],
       can('schedule.view') ? api<RehearsalSlot[]>('/slots') : [],
       can('schedule.edit') || can('roster.edit')
@@ -456,6 +456,9 @@ useEffect(() => {
             rehearsals={rehearsals}
             canCreate={currentUser.permissions.includes(
               'reports.create'
+            )}
+            canViewAttendance={currentUser.permissions.includes(
+              'attendance.view'
             )}
           />
         ) : visiblePage === 'Reminders' ? (

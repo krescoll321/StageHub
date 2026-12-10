@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from 'react'
 import { api, downloadPdf } from '../api'
 import type { ScheduledRehearsal } from '../types/rehearsal'
@@ -34,6 +33,7 @@ type AttendanceRecord = {
 type Props = {
   rehearsals: ScheduledRehearsal[]
   canCreate: boolean
+  canViewAttendance: boolean
 }
 
 const emptyFields: ReportFields = {
@@ -85,7 +85,7 @@ function performerNames(rows: AttendanceRecord[]) {
   return [...unique.values()].join(', ')
 }
 
-function ReportsPage({ rehearsals, canCreate }: Props) {
+function ReportsPage({ rehearsals, canCreate, canViewAttendance }: Props) {
   const [preferredId, setPreferredId] = useState('')
   const [fields, setFields] = useState<ReportFields>(emptyFields)
   const [reports, setReports] = useState<SavedReport[]>([])
@@ -146,7 +146,7 @@ function ReportsPage({ rehearsals, canCreate }: Props) {
   }
 
   async function loadAttendance() {
-    if (!rehearsalId || !canCreate || busy) return
+    if (!rehearsalId || !canCreate || !canViewAttendance || busy) return
 
     setBusy(true)
     setError('')
@@ -299,14 +299,16 @@ function ReportsPage({ rehearsals, canCreate }: Props) {
               : 'Select a rehearsal'}
           </p>
 
-          <button
-            type="button"
-            className="report-attendance-button"
-            disabled={!rehearsalId || busy}
-            onClick={() => void loadAttendance()}
-          >
-            Fill From Recorded Attendance
-          </button>
+          {canViewAttendance && (
+            <button
+              type="button"
+              className="report-attendance-button"
+              disabled={!rehearsalId || busy}
+              onClick={() => void loadAttendance()}
+            >
+              Fill From Recorded Attendance
+            </button>
+          )}
 
           <fieldset
             className="report-fields"
