@@ -2,19 +2,23 @@ import os
 import uuid
 import httpx
 import asyncio
+import secrets
+import sys
 
+from api_client import StageHubAPI
 from datetime import datetime, timedelta
 from pathlib import Path
 from dotenv import load_dotenv
-
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+from email_sender import send_email_notification
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, filters, ContextTypes
 
 load_dotenv("backend/Messaging/BotTesting/.env")
 
-from api_client import StageHubAPI
-
 api = StageHubAPI()
 
+# chat_id -> (email, code, expires_at)
+pending_verifications: dict[int, tuple[str, str, datetime]] = {}
 
 '''
     Command handler functions for the Telegram bot
@@ -24,13 +28,66 @@ async def start_command(update, context):
     if not context.args:
         await update.message.reply_text(
             "Welcome to StageHub! To link your account, send:\n"
-            "/start your.email@stagehub.com"
+            "/start your.email@example.com"
         )
         return
 
-    email = context.args[0].strip()
+    email = context.args[0].strip().lower()
     chat_id = update.effective_chat.id
+    code = secrets.token_hex(3).upper()  # 6-character code, e.g. "A3F9C2"
+    expires_at = datetime.now() + timedelta(minutes=10)
+    pending_verifications[chat_id] = (email, code, expires_at)
 
+    # Printed in terminal so you can also test with fake @stagehub.com emails
+    print(f"  -> [DEV] Verification code for {email}: {code}")
+
+    email_body = (
+        f"Your StageHub Telegram verification code is: {code}\n\n"
+        f"Reply to the bot in Telegram with:\n/connect {code}\n\n"
+        "This code expires in 10 minutes."
+    )
+    await asyncio.to_thread(
+        send_email_notification,
+        email,
+        email_body,
+        "StageHub Telegram Verification Code",
+    )
+
+    await update.message.reply_text(
+        f"I sent a verification code to {email}.\n"
+        "Check your inbox and reply with:\n"
+        "/connect <CODE>"
+    )
+
+
+async def connect_command(update, context):
+    if not context.args:
+        await update.message.reply_text("Please send: /connect <CODE>")
+        return
+
+    chat_id = update.effective_chat.id
+    typed_code = context.args[0].strip().upper()
+    entry = pending_verifications.get(chat_id)
+
+    if entry is None:
+        await update.message.reply_text(
+            "No pending verification found. Start with /start your.email@example.com first."
+        )
+        return
+
+    email, expected_code, expires_at = entry
+    if datetime.now() > expires_at:
+        pending_verifications.pop(chat_id, None)
+        await update.message.reply_text(
+            "That code expired. Run /start your.email@example.com to get a new one."
+        )
+        return
+
+    if typed_code != expected_code:
+        await update.message.reply_text("Incorrect code. Double-check your email and try again.")
+        return
+
+    pending_verifications.pop(chat_id, None)  # consume so it's one-time use
     try:
         linked = await api.link_messaging(email, chat_id)
         await update.message.reply_text(
@@ -39,14 +96,21 @@ async def start_command(update, context):
     except httpx.HTTPStatusError as e:
         if e.response.status_code == 404:
             await update.message.reply_text(
-                f"I couldn't find a StageHub account for {email}. Double-check the email and try again."
+                f"Code verified, but I couldn't find a StageHub account for {email}."
             )
         else:
             await update.message.reply_text("Something went wrong linking your account.")
 
 # Handles the /help command
 async def help_command(update, context):
-    await update.message.reply_text("This is a help message. Use /start to start the bot.")
+    await update.message.reply_text(
+        "Use /start to start the bot.\n"
+        "Here are the available commands:\n"
+        "/start - Start the bot\n"
+        "/help - Show this help message\n"
+        "/rehearsal - Get information about the next rehearsal"
+    )
+
 
 # Handles the /nextRehearsal command
 async def nextRehearsal(update, context):
@@ -125,18 +189,6 @@ async def handle_message(update, context):
     message_text = f"Hello {user.first_name}! You said: {update.message.text}"
     await update.message.reply_text(message_text)
 
-# Handles the /help command
-async def help_command(update, context):
-    await update.message.reply_text(
-        "Here are the available commands:\n"
-        "/start - Start the bot\n"
-        "/help - Show this help message\n"
-        "/rehearsal - Get information about the next rehearsal"
-    )
-
-# Handles the /nextRehearsal command
-async def nextRehearsal(update, context):
-    await update.message.reply_text("Here is the information about the next rehearsal.")
 
 
 # Tracks (rehearsal_id, member_id) pairs we already notified so we don't spam them
@@ -261,6 +313,7 @@ def main():
 
     app = ApplicationBuilder().token(token).post_init(on_startup).build()
     app.add_handler(CommandHandler("start", start_command))
+    app.add_handler(CommandHandler("connect", connect_command))
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("rehearsal", nextRehearsal))
     app.add_handler(CommandHandler("notify_late", notify_late_command))
