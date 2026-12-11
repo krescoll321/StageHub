@@ -9,7 +9,7 @@ StageHub is a web app for **ISU Theatre (Stevens Performing Arts Center)**. It k
 - **Automatic and Manual Scheduling:** Use Google OR-Tools to build a schedule from open rehearsal slots, scene lengths, rooms, and cast conflicts, or add and edit rehearsals by hand with live conflict warnings. **Clear Solver Schedule** removes auto-generated rehearsals without touching any rehearsal that already has attendance or a report.
 - **Performer Conflicts:** Performers can enter times they cannot attend (hard conflicts) or prefer to avoid (soft conflicts). Stage Managers and Administrators can view and edit conflicts for everyone.
 - **Scenes, Rehearsal Slots, and Roster:** Add scenes (with page ranges and estimated minutes), set available rooms and rehearsal windows, and assign members to characters.
-- **Attendance, Reports, and Reminders:** Mark attendance with check-in timestamps, fill rehearsal reports from recorded attendance, preview SMS call reminders, send email updates, and check upcoming rehearsals with the Telegram bot.
+- **Attendance, Reports, and Reminders:** Mark attendance with check-in timestamps, fill rehearsal reports from recorded attendance, preview SMS call reminders, send email updates, link Telegram accounts via email verification, check upcoming rehearsals, and send automated late-attendance alerts with the Telegram bot.
 - **Accounts and Roles:** Users can sign up from the login page for an Administrator to review and approve. Administrators can also set roles and override permissions per person.
 
 ---
@@ -421,3 +421,41 @@ StageHub/
 ├── Dockerfile              # Single-container Docker build
 └── .github/workflows/      # CI jobs (db-ci, frontend-ci, e2e-ci)
 ```
+
+
+---
+
+## Telegram Bot & Automated Attendance Notifications
+
+StageHub includes an asynchronous Telegram bot (`backend/Messaging/BotTesting/bot.py`) powered by `python-telegram-bot` and `httpx` that connects to the FastAPI backend via `StageHubAPI` (`backend/Messaging/BotTesting/api_client.py`).
+
+### Configuration & Running
+
+1. Fill in `TELEGRAM_TOKEN`, `STAGEHUB_API_URL`, `STAGEHUB_BOT_EMAIL`, and `STAGEHUB_BOT_PASSWORD` in `backend/.env` (alongside `GMAIL_SENDER` and `GMAIL_APP_PASSWORD` for `backend/Messaging/email_sender.py`). During local development with seeded `@stagehub.com` accounts, verification codes are also printed in the bot terminal.
+2. With PostgreSQL and the FastAPI server (`uvicorn app.api:app --reload`) running, start the bot from the repository root:
+   ```powershell
+   python backend/Messaging/BotTesting/bot.py
+   ```
+
+### Bot Commands
+
+| Command | Access | Description |
+|---|---|---|
+| `/start <email>` | Anyone | Generates a 6-character, 10-minute one-time verification code and emails it to `<email>` via Gmail SMTP |
+| `/connect <code>` | Anyone | Verifies the one-time code and links the user's Telegram chat ID to `users.messaging_id` (`POST /api/messaging/link`) |
+| `/rehearsal` | Anyone | Queries `GET /api/rehearsals` and replies with the next upcoming rehearsal time, scene, and cast |
+| `/notify_late` | Stage Manager / Admin | Verifies caller permissions (`attendance.edit` via `GET /api/messaging/user/{messaging_id}`) and messages performers marked `late` |
+| `/help` | Anyone | Displays available bot commands |
+
+### Automated Late-Attendance Alerts
+
+- While running, the bot executes an `asyncio` background check (`late_check_loop`) every 60 seconds.
+- For any rehearsal currently in progress that is **5 or more minutes past `startTime`**, the bot fetches `GET /api/rehearsals/{rehearsal_id}/attendance` and sends a direct Telegram alert to any linked cast member whose status is `not_marked` or `late`.
+- Notifications are tracked in memory per `(rehearsal_id, member_id)` so each performer is only alerted once per rehearsal.
+
+### Messaging Backend Endpoints & Schema
+
+- **Schema (`backend/app/db/models.py`):** `users.messaging_id` (`BigInteger`, unique) stores each linked user's Telegram chat ID.
+- **`POST /api/messaging/link`** (`attendance.edit`): Links a StageHub user's email to their `messagingId`.
+- **`GET /api/messaging/user/{messaging_id}`** (`attendance.view`): Resolves a Telegram chat ID to its `StageHubUser` profile, role, and permissions.
+- **`GET /api/rehearsals/{rehearsal_id}/attendance`** (`attendance.view`): Includes each cast member's `messagingId` alongside their attendance status.
