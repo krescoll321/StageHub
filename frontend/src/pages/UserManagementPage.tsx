@@ -1,4 +1,3 @@
-
 import { useState } from 'react'
 import {
   permissions,
@@ -7,11 +6,22 @@ import {
   type StageHubUser,
   type UserRole
 } from '../types/permissions'
+import AddUserForm, {
+  type NewUser
+} from '../components/AddUserForm'
+import RemoveUserModal from '../components/RemoveUserModal'
+import PendingRegistrations from '../components/PendingRegistrations'
 import '../styles/UserManagement.css'
 
 type UserManagementPageProps = {
   users: StageHubUser[]
   onUsersChange: (users: StageHubUser[]) => void
+  onCreateUser: (user: NewUser) => Promise<boolean>
+  onRemoveUser: (userId: string) => Promise<boolean>
+  currentUserId: string
+  canCreateUsers: boolean
+  canRemoveUsers: boolean
+  onRegistrationApproved: () => Promise<void>
 }
 
 const roles: UserRole[] = [
@@ -36,11 +46,23 @@ const permissionLabels: Record<Permission, string> = {
 
 function UserManagementPage({
   users,
-  onUsersChange
+  onUsersChange,
+  onCreateUser,
+  onRemoveUser,
+  currentUserId,
+  canCreateUsers,
+  canRemoveUsers,
+  onRegistrationApproved
 }: UserManagementPageProps) {
-  const [selectedUserId, setSelectedUserId] = useState<string | null>(
-    null
-  )
+  const [activeTab, setActiveTab] = useState<'users' | 'pending'>('users')
+  const [showAddUser, setShowAddUser] = useState(false)
+
+  const [userToRemove, setUserToRemove] =
+    useState<StageHubUser | null>(null)
+
+  const [selectedUserId, setSelectedUserId] =
+    useState<string | null>(null)
+
   const [search, setSearch] = useState('')
 
   const selectedUser = users.find(
@@ -123,7 +145,9 @@ function UserManagementPage({
       )
 
       if (!otherAdministratorsWithAccess) {
-        alert('At least one administrator must retain user management access.')
+        alert(
+          'At least one administrator must retain user management access.'
+        )
         return
       }
     }
@@ -147,16 +171,55 @@ function UserManagementPage({
     })
   }
 
+  async function handleRemoveUser() {
+    if (!userToRemove || !canRemoveUsers) return
+
+    if (userToRemove.id === currentUserId) return
+
+    const success = await onRemoveUser(userToRemove.id)
+
+    if (success) {
+      setSelectedUserId(null)
+      setUserToRemove(null)
+    }
+  }
+
   return (
     <div className="user-management-page">
-      <div className="page-header">
+      {userToRemove && canRemoveUsers && (
+        <RemoveUserModal
+          user={userToRemove}
+          onConfirm={handleRemoveUser}
+          onCancel={() => setUserToRemove(null)}
+        />
+      )}
+
+      <div className="page-header user-management-header">
         <div>
           <h1>User Management</h1>
           <p>
             Manage Stage Hub accounts, roles, and access permissions.
           </p>
         </div>
+
+        {canCreateUsers && (
+          <button
+            type="button"
+            className="add-user-button"
+            onClick={() => setShowAddUser(true)}
+            disabled={showAddUser || userToRemove !== null}
+          >
+            + Add User
+          </button>
+        )}
       </div>
+
+      {canCreateUsers && showAddUser && (
+        <AddUserForm
+          onCreate={onCreateUser}
+          onCancel={() => setShowAddUser(false)}
+        />
+      )}
 
       <div className="user-management-stats">
         <div className="user-management-stat">
@@ -175,7 +238,35 @@ function UserManagementPage({
         </div>
       </div>
 
-      <div className="user-management-layout">
+      {canCreateUsers && (
+        <div className="user-management-tabs">
+          <button
+            type="button"
+            className={`user-management-tab${activeTab === 'users' ? ' active' : ''}`}
+            aria-pressed={activeTab === 'users'}
+            onClick={() => setActiveTab('users')}
+          >
+            Active Users
+          </button>
+          <button
+            type="button"
+            className={`user-management-tab${activeTab === 'pending' ? ' active' : ''}`}
+            aria-pressed={activeTab === 'pending'}
+            onClick={() => setActiveTab('pending')}
+          >
+            Pending Registrations
+          </button>
+        </div>
+      )}
+
+      {canCreateUsers && activeTab === 'pending' && (
+        <PendingRegistrations onApproved={onRegistrationApproved} />
+      )}
+
+      <div
+        className="user-management-layout"
+        style={canCreateUsers && activeTab === 'pending' ? { display: 'none' } : undefined}
+      >
         <section className="user-management-panel">
           <div className="user-management-panel-heading">
             <div>
@@ -224,6 +315,7 @@ function UserManagementPage({
                   <span className="user-management-user-info">
                     <strong>{user.name}</strong>
                     <small>{user.email}</small>
+
                     <span className="user-management-role">
                       {user.role}
                     </span>
@@ -246,6 +338,7 @@ function UserManagementPage({
               </div>
 
               <h2>Account Settings</h2>
+
               <p>
                 Select a user from the list to edit their role
                 and individual permissions.
@@ -268,6 +361,7 @@ function UserManagementPage({
                 <div>
                   <h3>{selectedUser.name}</h3>
                   <p>{selectedUser.email}</p>
+
                   <span className="user-management-role">
                     {selectedUser.role}
                   </span>
@@ -305,6 +399,7 @@ function UserManagementPage({
               <div className="user-management-permissions-heading">
                 <div>
                   <h3>Individual Permissions</h3>
+
                   <p>
                     Choose which features this account can access.
                   </p>
@@ -329,6 +424,7 @@ function UserManagementPage({
                       <strong>
                         {permissionLabels[permission]}
                       </strong>
+
                       <small>{permission}</small>
                     </span>
 
@@ -350,8 +446,31 @@ function UserManagementPage({
 
               <div className="user-management-save-note">
                 <span>✓</span>
-                Changes are saved automatically in this browser.
+                Changes are saved automatically.
               </div>
+
+              {canRemoveUsers &&
+                selectedUser.id !== currentUserId && (
+                  <div className="user-management-danger-zone">
+                    <div>
+                      <h3>Remove Account</h3>
+                      <p>
+                        Revoke this user's access to Stage Hub.
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="remove-user-button"
+                      onClick={() => setUserToRemove(selectedUser)}
+                      disabled={
+                        showAddUser || userToRemove !== null
+                      }
+                    >
+                      Remove User
+                    </button>
+                  </div>
+                )}
             </>
           )}
         </section>

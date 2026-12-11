@@ -102,15 +102,15 @@ def run_checks(session):
 
     check(
         "hard conflict blocks the overlapping slots",
-        not p1["2026-10-05 18:00-19:00"]
-        and not p1["2026-10-05 19:00-20:00"]
-        and p1["2026-10-06 18:00-19:00"],
+        not p1["2026-12-21 18:00-19:00 Main Stage"]
+        and not p1["2026-12-21 19:00-20:00 Main Stage"]
+        and p1["2026-12-22 18:00-19:00 Main Stage"],
     )
 
     check(
         "a conflict ending at 19:00 does not block the 19:00 slot",
-        not p2["2026-10-06 18:00-19:00"]
-        and p2["2026-10-06 19:00-20:00"],
+        not p2["2026-12-22 18:00-19:00 Main Stage"]
+        and p2["2026-12-22 19:00-20:00 Main Stage"],
     )
 
     assignments = solve_schedule(data)
@@ -133,6 +133,12 @@ def run_checks(session):
             for a in assignments
             for actor in data["scenes"][a.scene]
         ),
+    )
+
+    scene_1_2 = next(a for a in assignments if a.scene == "1.2")
+    check(
+        "soft conflict is avoided when an alternative slot fits",
+        scene_1_2.slot != "2026-12-22 18:00-19:00 Main Stage",
     )
 
     # Save the IDs of rehearsals that already exist.

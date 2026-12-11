@@ -118,13 +118,43 @@ with sync_playwright() as p:
             return schedule_button.is_disabled()
 
         check("existing rehearsal blocks a double booking", try_slot("2026-12-01", "17:00", "18:00"))
-        check("database conflict disables scheduling (P1, 10-05 18:00-19:00)", try_slot("2026-10-05", "18:00", "19:00"))
+        check("database conflict disables scheduling (P1, 12-21 18:00-19:00)", try_slot("2026-12-21", "18:00", "19:00"))
         check("conflict is shown against the performer", "Pending" not in page.locator("main").inner_text())
-        check("a slot starting when the conflict ends is allowed (20:00)", not try_slot("2026-10-05", "20:00", "21:00"))
-        check("a slot ending when the conflict starts is allowed (17:00)", not try_slot("2026-10-05", "17:00", "18:00"))
+        check("a slot starting when the conflict ends is allowed (20:00)", not try_slot("2026-12-21", "20:00", "21:00"))
+        check("a slot ending when the conflict starts is allowed (17:00)", not try_slot("2026-12-21", "17:00", "18:00"))
         check("another day is allowed", not try_slot("2026-12-02", "18:00", "19:00"))
 
-        # delete the rehearsal we made
+        # attendance, reminder previews, and reports against the manual rehearsal
+        nav("Attendance")
+        page.get_by_label("Attendance for Test Performer 1").select_option("late")
+        settle()
+        att_counts = [el.inner_text().strip() for el in page.locator(".attendance-summary strong").all()]
+        check("attendance update saves and updates summary", att_counts == ["0", "1", "0"])
+
+        nav("Reminders")
+        page.get_by_role("button", name="Preview Reminders (No Sending)").click()
+        settle()
+        rem_body = page.locator("main").inner_text()
+        check(
+            "manual rehearsal populates reminder previews",
+            "Reminder previews (2)" in rem_body and "Phone number available — preview only" in rem_body,
+        )
+
+        nav("Reports")
+        page.get_by_role("button", name="Fill From Recorded Attendance").click()
+        settle()
+        check("report auto-fills late performer from attendance", page.locator("#report-late").input_value() == "Test Performer 1")
+        page.fill("#report-rehearsalNotes", "Great blocking work")
+        page.get_by_role("button", name="Generate and Save Report").click()
+        settle()
+        check(
+            "report saves to the database and previews",
+            "Report saved to the database." in page.locator("main").inner_text()
+            and "Great blocking work" in page.locator(".report-preview").inner_text(),
+        )
+
+        # delete the rehearsal we made (cascades to calls, attendance, and report)
+        nav("Schedule Management")
         page.locator("main button", has_text="Delete").first.click()
         settle()
         check("delete removes it", "No rehearsals have been scheduled yet." in page.locator("main").inner_text())
@@ -132,6 +162,54 @@ with sync_playwright() as p:
         settle()
         nav("Schedule Management")
         check("deletion also survives a reload", "No rehearsals have been scheduled yet." in page.locator("main").inner_text())
+
+        # automatic OR-Tools schedule generation and safe solver clear
+        page.get_by_role("button", name="Generate Schedule").click()
+        settle()
+        mgmt_body = page.locator("main").inner_text()
+        check(
+            "solver generates 3 rehearsals in Main Stage",
+            dialogs[-1] == "Schedule generated successfully!"
+            and "3 rehearsals" in mgmt_body
+            and "Main Stage" in mgmt_body,
+        )
+        page.get_by_role("button", name="Clear Solver Schedule").click()
+        settle()
+        check(
+            "clear solver schedule removes generated rehearsals",
+            dialogs[-1] == "Cleared 3 solver rehearsal(s)."
+            and "No rehearsals have been scheduled yet." in page.locator("main").inner_text(),
+        )
+
+        # scenes and rehearsal slots CRUD
+        nav("Scenes & Slots")
+        setup_stats = [el.inner_text().strip() for el in page.locator(".setup-stat strong").all()]
+        check("scenes & slots stats reflect seeded data (3 scenes, 6 slots, 1 room)", setup_stats == ["3", "6", "1"])
+
+        page.fill("#scene-label", "2.2")
+        page.fill("#scene-title", "Finale")
+        page.fill("#scene-est-minutes", "50")
+        page.fill("#scene-page-start", "61")
+        page.fill("#scene-page-end", "75")
+        page.get_by_role("button", name="Add Scene").click()
+        settle()
+        setup_body = page.locator("main").inner_text()
+        check("manager can add a scene", "Finale" in setup_body and "61–75" in setup_body)
+        page.locator("tr", has_text="Finale").get_by_role("button", name="Remove").click()
+        settle()
+        check("manager can remove a scene", "Finale" not in page.locator("main").inner_text())
+
+        page.fill("#slot-date", "2026-12-28")
+        page.fill("#slot-start", "18:00")
+        page.fill("#slot-end", "19:30")
+        page.fill("#slot-room", "Studio B")
+        page.get_by_role("button", name="Add Slot").click()
+        settle()
+        setup_body = page.locator("main").inner_text()
+        check("manager can add a rehearsal slot", "Studio B" in setup_body and "90 min" in setup_body)
+        page.locator("tr", has_text="Studio B").get_by_role("button", name="Remove").click()
+        settle()
+        check("manager can remove a rehearsal slot", "Studio B" not in page.locator("main").inner_text())
 
         # manager cannot edit the roster (no roster.edit)
         nav("Roster")
@@ -148,6 +226,34 @@ with sync_playwright() as p:
         sign_in("performer@stagehub.com")
         buttons = sidebar()
         check("performer sees Schedule and Roster only", "Schedule" in buttons and "Roster" in buttons and "Schedule Management" not in buttons and "User Management" not in buttons and "Attendance" not in buttons)
+        check("performer sees Conflicts but not Scenes & Slots", "Conflicts" in buttons and "Scenes & Slots" not in buttons)
+
+        nav("Conflicts")
+        conf_stats = [el.inner_text().strip() for el in page.locator(".conflicts-stat strong").all()]
+        check(
+            "performer sees only own conflict",
+            conf_stats == ["1", "1", "0"] and "Test Performer 2" not in page.locator("main").inner_text(),
+        )
+        page.fill("#conflict-date", "2026-12-28")
+        page.select_option("#conflict-type", "soft")
+        page.fill("#conflict-start", "18:00")
+        page.fill("#conflict-end", "19:30")
+        page.fill("#conflict-note", "Dentist visit")
+        page.get_by_role("button", name="Add Conflict").click()
+        settle()
+        conf_stats_after = [el.inner_text().strip() for el in page.locator(".conflicts-stat strong").all()]
+        check(
+            "performer can add a soft conflict",
+            "Dentist visit" in page.locator("main").inner_text() and conf_stats_after == ["2", "1", "1"],
+        )
+        page.reload()
+        settle()
+        nav("Conflicts")
+        check("performer conflict survives a reload", "Dentist visit" in page.locator("main").inner_text())
+        page.locator("tr", has_text="Dentist visit").get_by_role("button", name="Remove").click()
+        settle()
+        check("performer can remove own conflict", "Dentist visit" not in page.locator("main").inner_text())
+
         page.get_by_role("button", name="Log Out").click()
         settle()
 
@@ -209,15 +315,37 @@ with sync_playwright() as p:
     try:
         flow()
     finally:
-        # best-effort removal of anything this run scheduled (a 404 just means it is already gone)
+        # best-effort removal of anything this run created (a 404 just means it is already gone)
         for rid in created:
             page.evaluate("id => fetch('/api/rehearsals/' + id, { method: 'DELETE' })", rid)
-        # put the demo performer back on the Performer defaults (works only while signed in as admin)
         page.evaluate("""async () => {
-            const users = await (await fetch('/api/users')).json()
-            const u = Array.isArray(users) && users.find(x => x.email === 'performer@stagehub.com')
-            if (u) await fetch('/api/users/' + u.id, { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ role: 'Performer', permissions: ['dashboard.view', 'schedule.view', 'roster.view'] }) })
+            const meRes = await fetch('/api/me')
+            if (!meRes.ok) return
+            const me = await meRes.json()
+            const can = p => Array.isArray(me.permissions) && me.permissions.includes(p)
+            if (can('schedule.edit')) {
+                await fetch('/api/schedule/solver', { method: 'DELETE' })
+                const scenes = await (await fetch('/api/scenes')).json()
+                for (const s of Array.isArray(scenes) ? scenes : []) {
+                    if (s.id === '2.2' && s.sceneUuid) await fetch('/api/scenes/' + s.sceneUuid, { method: 'DELETE' })
+                }
+                const slots = await (await fetch('/api/slots')).json()
+                for (const sl of Array.isArray(slots) ? slots : []) {
+                    if (sl.room === 'Studio B') await fetch('/api/slots/' + sl.id, { method: 'DELETE' })
+                }
+            }
+            if (can('schedule.view')) {
+                const conflicts = await (await fetch('/api/conflicts/detail')).json()
+                for (const c of Array.isArray(conflicts) ? conflicts : []) {
+                    if (c.note === 'Dentist visit') await fetch('/api/conflicts/' + c.id, { method: 'DELETE' })
+                }
+            }
+            if (can('users.manage')) {
+                const users = await (await fetch('/api/users')).json()
+                const u = Array.isArray(users) && users.find(x => x.email === 'performer@stagehub.com')
+                if (u) await fetch('/api/users/' + u.id, { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ role: 'Performer', permissions: ['dashboard.view', 'schedule.view', 'roster.view'] }) })
+            }
         }""")
         print("DIALOGS:", dialogs)
         print("API ERRORS (non-401):", api_errors)

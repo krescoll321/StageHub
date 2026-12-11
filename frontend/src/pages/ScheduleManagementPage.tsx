@@ -6,6 +6,7 @@ import type {
 } from '../data/rehearsalData'
 import type { ScheduledRehearsal } from '../types/rehearsal'
 import type { RosterMember } from '../types/roster'
+import type { RehearsalSlot } from '../types/scheduling'
 import '../styles/ScheduleManagement.css'
 
 type ScheduleManagementProps = {
@@ -13,11 +14,13 @@ type ScheduleManagementProps = {
   roster: RosterMember[]
   rehearsalScenes: RehearsalScene[]
   performerConflicts: PerformerConflict[]
+  slots: RehearsalSlot[]
   // each resolves to false when the server refused the change
   onAddRehearsal: (rehearsal: ScheduledRehearsal) => Promise<boolean>
   onUpdateRehearsal: (rehearsal: ScheduledRehearsal) => Promise<boolean>
   onDeleteRehearsal: (id: string) => Promise<boolean>
   onGenerateSchedule: () => Promise<boolean>
+  onClearSolverSchedule: () => Promise<boolean>
 }
 
 const timeSlots = [
@@ -52,17 +55,21 @@ function ScheduleManagementPage({
   roster,
   rehearsalScenes,
   performerConflicts,
+  slots,
   onAddRehearsal,
   onUpdateRehearsal,
   onDeleteRehearsal,
-  onGenerateSchedule
+  onGenerateSchedule,
+  onClearSolverSchedule
 }: ScheduleManagementProps) {
   const [generating, setGenerating] = useState(false)
+  const [clearingSolver, setClearingSolver] = useState(false)
   const [selectedAct, setSelectedAct] = useState(1)
   const [selectedScene, setSelectedScene] = useState('Scene 1')
   const [rehearsalDate, setRehearsalDate] = useState('')
   const [startTime, setStartTime] = useState('')
   const [endTime, setEndTime] = useState('')
+  const [room, setRoom] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
 
   const acts = [
@@ -145,23 +152,44 @@ function ScheduleManagementPage({
         )
       : []
 
-  const suggestedSlots = timeSlots.map(slot => {
-    const conflicts = rehearsalDate
-      ? currentCast.filter(member =>
-          hasConflictAtTime(
-            member.performer,
-            rehearsalDate,
-            slot.start,
-            slot.end
-          )
-        ).length
-      : 0
+  const slotsForDate = rehearsalDate
+    ? slots.filter(slot => slot.date === rehearsalDate)
+    : slots
 
-    return {
-      ...slot,
-      conflicts
-    }
-  })
+  const suggestedSlots =
+    slotsForDate.length > 0
+      ? slotsForDate.map(slot => ({
+          id: slot.id,
+          date: slot.date,
+          start: slot.startTime,
+          end: slot.endTime,
+          room: slot.room,
+          conflicts: currentCast.filter(member =>
+            hasConflictAtTime(
+              member.performer,
+              slot.date,
+              slot.startTime,
+              slot.endTime
+            )
+          ).length
+        }))
+      : rehearsalDate
+        ? timeSlots.map(slot => ({
+            id: `${rehearsalDate}-${slot.start}`,
+            date: rehearsalDate,
+            start: slot.start,
+            end: slot.end,
+            room: null as string | null,
+            conflicts: currentCast.filter(member =>
+              hasConflictAtTime(
+                member.performer,
+                rehearsalDate,
+                slot.start,
+                slot.end
+              )
+            ).length
+          }))
+        : []
 
   const sortedRehearsals = [...rehearsals].sort((a, b) =>
     `${a.date}T${a.startTime}`.localeCompare(
@@ -176,6 +204,7 @@ function ScheduleManagementPage({
     setRehearsalDate('')
     setStartTime('')
     setEndTime('')
+    setRoom('')
   }
 
   function editRehearsal(rehearsal: ScheduledRehearsal) {
@@ -185,6 +214,7 @@ function ScheduleManagementPage({
     setRehearsalDate(rehearsal.date)
     setStartTime(rehearsal.startTime)
     setEndTime(rehearsal.endTime)
+    setRoom(rehearsal.room ?? '')
 
     window.scrollTo({
       top: 0,
@@ -216,6 +246,7 @@ function ScheduleManagementPage({
       date: rehearsalDate,
       startTime,
       endTime,
+      room: room.trim() || null,
       cast: currentCast.map(member => ({ ...member }))
     }
 
@@ -251,7 +282,7 @@ function ScheduleManagementPage({
   }
 
   async function generateAutomatically() {
-    if (rehearsals.length > 0 || generating) return
+    if (rehearsals.length > 0 || generating || clearingSolver) return
     if (!window.confirm('Generate a rehearsal schedule automatically? This saves to the database.')) return
     setGenerating(true)
     try {
@@ -260,6 +291,19 @@ function ScheduleManagementPage({
       setGenerating(false)
     }
   }
+
+  async function clearSolver() {
+    if (generating || clearingSolver) return
+    if (!window.confirm('Clear solver-generated rehearsals without attendance or reports?')) return
+    setClearingSolver(true)
+    try {
+      await onClearSolverSchedule()
+    } finally {
+      setClearingSolver(false)
+    }
+  }
+
+  const hasSolverRehearsals = rehearsals.some(r => r.origin === 'solver')
 
   return (
     <div className="management-page">
@@ -276,13 +320,25 @@ function ScheduleManagementPage({
       <div className="management-panel" style={{ marginBottom: '1rem' }}>
         <h2>Automatic Scheduling</h2>
         <p>Generate rehearsals with OR-Tools using scene durations, actor availability, and room conflicts.</p>
-        <button
-          type="button"
-          onClick={generateAutomatically}
-          disabled={generating || rehearsals.length > 0}
-        >
-          {generating ? 'Generating...' : 'Generate Schedule'}
-        </button>
+        <div className="management-actions" style={{ marginTop: '12px' }}>
+          <button
+            type="button"
+            onClick={generateAutomatically}
+            disabled={generating || clearingSolver || rehearsals.length > 0}
+          >
+            {generating ? 'Generating...' : 'Generate Schedule'}
+          </button>
+          {hasSolverRehearsals && (
+            <button
+              type="button"
+              className="management-secondary-button"
+              onClick={clearSolver}
+              disabled={generating || clearingSolver}
+            >
+              {clearingSolver ? 'Clearing...' : 'Clear Solver Schedule'}
+            </button>
+          )}
+        </div>
         {rehearsals.length > 0 && (
           <p>Automatic generation is disabled because rehearsals already exist. Existing schedules are protected.</p>
         )}
@@ -422,6 +478,22 @@ function ScheduleManagementPage({
                 }
               />
             </div>
+
+            <div className="management-field management-full">
+              <label htmlFor="management-room">
+                Room (Optional)
+              </label>
+
+              <input
+                id="management-room"
+                type="text"
+                placeholder="e.g. Main Stage"
+                value={room}
+                onChange={event =>
+                  setRoom(event.target.value)
+                }
+              />
+            </div>
           </div>
 
           {startTime && endTime && !validTime && (
@@ -547,12 +619,14 @@ function ScheduleManagementPage({
           <div>
             <h2>Suggested Rehearsal Times</h2>
             <p>
-              Quickly select an available one-hour time slot.
+              {slots.length > 0
+                ? 'Choose a configured rehearsal slot or enter any custom time above.'
+                : 'Quickly select an available one-hour time slot.'}
             </p>
           </div>
         </div>
 
-        {!rehearsalDate ? (
+        {suggestedSlots.length === 0 ? (
           <div className="management-notice">
             Select a rehearsal date to see suggested times.
           </div>
@@ -561,24 +635,32 @@ function ScheduleManagementPage({
             {suggestedSlots.map(slot => (
               <button
                 type="button"
-                key={slot.start}
+                key={slot.id}
                 className={
                   `management-slot ${
+                    rehearsalDate === slot.date &&
                     startTime === slot.start &&
-                    endTime === slot.end
+                    endTime === slot.end &&
+                    (slot.room ?? '') === room
                       ? 'management-slot-selected'
                       : ''
                   }`
                 }
                 onClick={() => {
+                  setRehearsalDate(slot.date)
                   setStartTime(slot.start)
                   setEndTime(slot.end)
+                  if (slot.room !== null) {
+                    setRoom(slot.room)
+                  }
                 }}
               >
                 <strong>
+                  {!rehearsalDate ? `${formatDate(slot.date)} · ` : ''}
                   {formatTime(slot.start)}
                   {' – '}
                   {formatTime(slot.end)}
+                  {slot.room ? ` · ${slot.room}` : ''}
                 </strong>
 
                 <span
@@ -636,6 +718,7 @@ function ScheduleManagementPage({
                     {formatTime(rehearsal.startTime)}
                     {' – '}
                     {formatTime(rehearsal.endTime)}
+                    {rehearsal.room ? ` · ${rehearsal.room}` : ''}
                   </p>
 
                   <span className="management-rehearsal-cast">

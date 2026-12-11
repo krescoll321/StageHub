@@ -1,0 +1,147 @@
+.setup-page {
+  width: 100%;
+  max-width: 1150px;
+}
+
+.setup-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  margin-bottom: 24px;
+}
+
+.setup-stat,
+.setup-panel {
+  background: #ffffff;
+  border: 1px solid #e7e7e7;
+  border-radius: 12px;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.04);
+}
+
+.setup-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px 22px;
+  border-top: 4px solid #f47920;
+}
+
+.setup-stat span {
+  font-size: 13px;
+  font-weight: 600;
+  color: #666666;
+}
+
+.setup-stat strong {
+  font-size: 32px;
+  color: #222222;
+}
+
+.setup-panel {
+  padding: 24px;
+  margin-bottom: 24px;
+}
+
+.setup-panel-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.setup-panel-heading h2 {
+  margin: 0 0 6px;
+  font-size: 20px;
+  color: #222222;
+}
+
+.setup-panel-heading p {
+  margin: 0;
+  color: #666666;
+  font-size: 13px;
+}
+
+.setup-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.setup-field {
+  min-width: 0;
+}
+
+.setup-page .setup-field label {
+  display: block;
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+
+.setup-page .setup-field input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid #d9d9d9;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.setup-actions,
+.setup-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.setup-actions {
+  margin-top: 18px;
+  margin-bottom: 22px;
+}
+
+.setup-page .setup-secondary-button {
+  background: #eeeeee;
+  color: #333333;
+}
+
+.setup-page .setup-secondary-button:hover {
+  background: #dddddd;
+}
+
+.setup-page .setup-remove-button {
+  background: #fff0ef;
+  color: #b42318;
+  border: 1px solid #f1c4c0;
+}
+
+.setup-page .setup-remove-button:hover {
+  background: #fee2e2;
+}
+
+.setup-table-wrapper {
+  overflow-x: auto;
+}
+
+.setup-error {
+  margin-top: 12px;
+  color: #b42318;
+  font-size: 13px;
+}
+
+.setup-empty {
+  padding: 20px;
+  text-align: center;
+  color: #666666;
+}
+
+@media (max-width: 850px) {
+  .setup-stats,
+  .setup-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .setup-panel {
+    padding: 16px;
+  }
+}

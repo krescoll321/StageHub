@@ -259,6 +259,7 @@ function SchedulePage({ rehearsals }: SchedulePageProps) {
                         {formatTime(rehearsal.startTime)}
                         {' – '}
                         {formatTime(rehearsal.endTime)}
+                        {rehearsal.room ? ` · ${rehearsal.room}` : ''}
                       </strong>
                     </div>
 

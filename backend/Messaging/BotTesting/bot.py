@@ -5,17 +5,28 @@ import asyncio
 import secrets
 import sys
 
-from api_client import StageHubAPI
 from datetime import datetime, timedelta
 from pathlib import Path
 from dotenv import load_dotenv
-sys.path.append(str(Path(__file__).resolve().parents[1]))
-from email_sender import send_email_notification
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, filters, ContextTypes
 
-load_dotenv("backend/Messaging/BotTesting/.env")
+_BOT_DIR = Path(__file__).resolve().parent
+load_dotenv(_BOT_DIR / ".env")
+load_dotenv(_BOT_DIR.parents[1] / ".env")  # backend/.env
+if str(_BOT_DIR) not in sys.path:
+    sys.path.insert(0, str(_BOT_DIR))
 
-api = StageHubAPI()
+from api_client import StageHubAPI
+from email_sender import send_email_notification
+
+_api: StageHubAPI | None = None
+
+
+def get_api() -> StageHubAPI:
+    global _api
+    if _api is None:
+        _api = StageHubAPI()
+    return _api
 
 # chat_id -> (email, code, expires_at)
 pending_verifications: dict[int, tuple[str, str, datetime]] = {}
@@ -89,7 +100,7 @@ async def connect_command(update, context):
 
     pending_verifications.pop(chat_id, None)  # consume so it's one-time use
     try:
-        linked = await api.link_messaging(email, chat_id)
+        linked = await get_api().link_messaging(email, chat_id)
         await update.message.reply_text(
             f"Linked! Your Telegram is now connected to {linked['name']} ({linked['email']})."
         )
@@ -114,7 +125,7 @@ async def help_command(update, context):
 
 # Handles the /nextRehearsal command
 async def nextRehearsal(update, context):
-    rehearsals = await api.get_rehearsals()
+    rehearsals = await get_api().get_rehearsals()
     now = datetime.now()
 
     upcoming = []
@@ -197,7 +208,7 @@ notified_late: set[tuple[str, str]] = set()
 # Handles the /notify_late command and only allows managers and admins to use it
 async def notify_late_command(update, context):
     """Find the next rehearsal and message everyone marked 'late' (managers/admins only)."""
-    caller = await api.get_user_by_messaging_id(update.effective_chat.id)
+    caller = await get_api().get_user_by_messaging_id(update.effective_chat.id)
     if caller is None:
         await update.message.reply_text(
             "Please link your StageHub account first with /start your.email@stagehub.com."
@@ -210,7 +221,7 @@ async def notify_late_command(update, context):
         )
         return
 
-    rehearsals = await api.get_rehearsals()
+    rehearsals = await get_api().get_rehearsals()
     if not rehearsals:
         await update.message.reply_text("No rehearsals found.")
         return
@@ -226,7 +237,7 @@ async def notify_late_command(update, context):
 # Sends notifications to users who are late for a specific rehearsal
 async def send_late_rehearsal_notifications(bot, rehearsal: dict) -> tuple[int, list[str]]:
     """Notify every performer marked 'late' for this rehearsal. Returns (sent_count, skipped_names)."""
-    attendance = await api.get_rehearsal_attendance(uuid.UUID(rehearsal["id"]))
+    attendance = await get_api().get_rehearsal_attendance(uuid.UUID(rehearsal["id"]))
     if not attendance:
         return 0, []
 
@@ -256,7 +267,7 @@ async def send_late_rehearsal_notifications(bot, rehearsal: dict) -> tuple[int, 
 async def check_late_rehearsals(bot):
     """Notify cast members who aren't marked 'present' 5+ minutes after rehearsal starts."""
     now = datetime.now()
-    rehearsals = await api.get_rehearsals()
+    rehearsals = await get_api().get_rehearsals()
 
     for r in rehearsals:
         start_dt = datetime.fromisoformat(f"{r['date']}T{r['startTime']}")
@@ -266,7 +277,7 @@ async def check_late_rehearsals(bot):
         if not (grace_dt <= now <= end_dt):
             continue
 
-        attendance = await api.get_rehearsal_attendance(r["id"])
+        attendance = await get_api().get_rehearsal_attendance(r["id"])
         for person in attendance:
             if person["status"] not in ("not_marked", "late"):
                 continue
