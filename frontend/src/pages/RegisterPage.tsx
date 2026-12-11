@@ -83,6 +83,7 @@ function RegisterPage({
     <div className="login-page">
       <div className="login-card register-card">
         <div className="login-header">
+          <span className='login=brand'>ISU THEATRE</span>
           <h1>Stage Hub</h1>
           <p>Stevens Performing Arts Center</p>
         </div>

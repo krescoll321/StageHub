@@ -65,8 +65,8 @@ async function loadSession(): Promise<Session> {
 
   const [scenes, conflicts, conflictDetails, slots, members, roster, rehearsals, users] =
     await Promise.all([
-      api<RehearsalScene[]>('/scenes'),
-      api<PerformerConflict[]>('/conflicts'),
+      can('schedule.view') ? api<RehearsalScene[]>('/scenes') : [],
+      can('schedule.view') ? api<PerformerConflict[]>('/conflicts') : [],
       can('schedule.view') ? api<ConflictDetail[]>('/conflicts/detail') : [],
       can('schedule.view') ? api<RehearsalSlot[]>('/slots') : [],
       can('schedule.edit') || can('roster.edit')
@@ -95,7 +95,13 @@ function showError(error: unknown) {
 function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [checking, setChecking] = useState(true)
-  const [currentPage, setCurrentPage] = useState('Dashboard')
+  const [currentPage, setCurrentPage] = useState(
+  () => sessionStorage.getItem('stagehub.currentPage') || 'Dashboard'
+)
+
+useEffect(() => {
+  sessionStorage.setItem('stagehub.currentPage', currentPage)
+}, [currentPage])
 
   const [authPage, setAuthPage] =
     useState<'login' | 'register'>('login')
@@ -273,26 +279,23 @@ function App() {
     email: string,
     password: string
   ) {
-    try {
-      await login(email.trim().toLowerCase(), password)
+    await login(email.trim().toLowerCase(), password)
 
-      const next = await loadSession()
+    const next = await loadSession()
 
-      setSession(next)
-      setAuthPage('login')
+    setSession(next)
+    setAuthPage('login')
 
-      const firstAllowedPage =
-        Object.keys(pagePermissions).find(page =>
-          next.user.permissions.includes(
-            pagePermissions[page]
-          )
-        ) ?? 'Dashboard'
+    const firstAllowedPage =
+      Object.keys(pagePermissions).find(page =>
+        next.user.permissions.includes(
+          pagePermissions[page]
+        )
+      ) ?? 'Dashboard'
 
-      setCurrentPage(firstAllowedPage)
-    } catch (error) {
-      showError(error)
-    }
+    setCurrentPage(firstAllowedPage)
   }
+
 
   async function handleLogout() {
     await api('/auth/logout', 'POST').catch(() => {})
@@ -302,9 +305,24 @@ function App() {
     setAuthPage('login')
   }
 
-  if (checking) {
-    return null
-  }
+ if (checking) {
+  return (
+    <div className="session-loading">
+      <div className="session-loading-brand">
+        ISU THEATRE
+      </div>
+
+      <h1>Stage Hub</h1>
+
+      <div
+        className="session-loading-spinner"
+        aria-hidden="true"
+      />
+
+      <p role="status">Loading your workspace…</p>
+    </div>
+  )
+}
 
   if (!session) {
     if (authPage === 'register') {
@@ -373,6 +391,11 @@ function App() {
           <DashboardPage
             rehearsalScenes={scenes}
             performerConflicts={conflicts}
+            rehearsals={rehearsals}
+            roster={roster}
+            currentUser={currentUser}
+            allowedPages={allowedPages}
+            onPageChange={handlePageChange}
           />
         ) : visiblePage === 'Schedule' ? (
           <SchedulePage
@@ -433,6 +456,9 @@ function App() {
             rehearsals={rehearsals}
             canCreate={currentUser.permissions.includes(
               'reports.create'
+            )}
+            canViewAttendance={currentUser.permissions.includes(
+              'attendance.view'
             )}
           />
         ) : visiblePage === 'Reminders' ? (

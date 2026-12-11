@@ -36,6 +36,9 @@ from app.db.services.membership import get_membership_async
 from app.db.services.solver_io import read_constraints, write_schedule
 from app.db.session import get_async_session
 from app.solver.scheduler import ScheduleInfeasibleError, solve_schedule
+from fastapi.responses import Response
+from app.report_pdf import generate_report_pdf
+import os
 
 # Mirrors frontend/src/types/permissions.ts; change both together.
 Permission = Literal[
@@ -524,7 +527,7 @@ async def me(ctx: Ctx = Depends(get_ctx)):
 
 
 @api.get("/scenes", response_model=list[SceneOut])
-async def scenes(ctx: Ctx = Depends(get_ctx)):
+async def scenes(ctx: Ctx = Depends(require("schedule.view"))):
     return list((await load_scenes(ctx.session, ctx.production_id)).values())
 
 
@@ -639,7 +642,7 @@ def conflict_to_detail(c: Conflict, performer_name: str) -> ConflictDetailOut:
 
 
 @api.get("/conflicts", response_model=list[ConflictOut])
-async def conflicts(ctx: Ctx = Depends(get_ctx)):
+async def conflicts(ctx: Ctx = Depends(require("schedule.view"))):
     # only hard conflicts: the UI treats every row here as "cannot schedule"
     rows = await ctx.session.execute(
         select(NAME, Conflict.conflict_date, Conflict.start_time, Conflict.end_time)
@@ -877,13 +880,17 @@ async def get_roster_members(
 ):
     if "roster.edit" not in ctx.permissions and "schedule.edit" not in ctx.permissions:
         raise HTTPException(403, "You don't have permission to do that.")
+
     s, pid = ctx.session, ctx.production_id
 
     rows = await s.execute(
         select(ProductionMember.id, NAME)
         .select_from(ProductionMember)
         .join(User, User.id == ProductionMember.user_id)
-        .where(ProductionMember.production_id == pid)
+        .where(
+            ProductionMember.production_id == pid,
+            User.is_active.is_(True)
+        )
         .order_by(NAME)
     )
 
@@ -1038,6 +1045,11 @@ async def register_user(
     body: UserRegistration,
     session: AsyncSession = Depends(get_async_session)
 ):
+    if os.getenv("ALLOW_PUBLIC_REGISTRATION", "false").strip().lower() != "true":
+        raise HTTPException(
+            403,
+            "Public registration is currently unavailable. Please contact your administrator."
+        )
     email = str(body.email).strip().lower()
     domain = email.rsplit("@", 1)[-1]
 
@@ -1150,25 +1162,58 @@ async def delete_rehearsal(rehearsal_id: uuid.UUID, ctx: Ctx = Depends(require("
     await ctx.session.commit()
 
 
+
 async def rehearsal_attendance_cast(
     s: AsyncSession, pid: uuid.UUID, rehearsal_id: uuid.UUID
 ) -> list[tuple[uuid.UUID, str, str]]:
-    """Return the actual cast of this rehearsal, including manually created ones."""
     await get_rehearsal(s, pid, rehearsal_id)
+
     rows = await s.execute(
         select(ProductionMember.id, NAME, Character.name)
         .select_from(RehearsalScene)
-        .join(SceneCharacter, SceneCharacter.scene_id == RehearsalScene.scene_id)
-        .join(Character, Character.id == SceneCharacter.character_id)
-        .join(Casting, Casting.character_id == Character.id)
-        .join(ProductionMember, ProductionMember.id == Casting.member_id)
-        .join(User, User.id == ProductionMember.user_id)
-        .where(RehearsalScene.rehearsal_id == rehearsal_id)
+        .join(
+            SceneCharacter,
+            SceneCharacter.scene_id == RehearsalScene.scene_id,
+        )
+        .join(
+            Character,
+            Character.id == SceneCharacter.character_id,
+        )
+        .join(
+            Casting,
+            Casting.character_id == Character.id,
+        )
+        .join(
+            ProductionMember,
+            ProductionMember.id == Casting.member_id,
+        )
+        .join(
+            User,
+            User.id == ProductionMember.user_id,
+        )
+        .where(
+            RehearsalScene.rehearsal_id == rehearsal_id,
+            ProductionMember.production_id == pid,
+        )
         .order_by(NAME, Character.name)
         .distinct()
     )
-    return list(rows.all())
 
+    performers: dict[uuid.UUID, tuple[str, list[str]]] = {}
+
+    for member_id, name, character in rows.all():
+        if member_id not in performers:
+            performers[member_id] = (name, [])
+
+        characters = performers[member_id][1]
+
+        if character not in characters:
+            characters.append(character)
+
+    return [
+        (member_id, name, ", ".join(characters))
+        for member_id, (name, characters) in performers.items()
+    ]
 
 @api.get(
     "/rehearsals/{rehearsal_id}/attendance",
@@ -1319,6 +1364,72 @@ async def list_reports(ctx: Ctx = Depends(require("reports.view"))):
         .order_by(Report.created_at.desc(), Report.id.desc())
     )
     return [report_to_out(r, rehearsal, name) for r, rehearsal, name in rows.all()]
+
+
+
+@api.get("/reports/{report_id}/pdf")
+async def download_report_pdf(
+    report_id: uuid.UUID,
+    ctx: Ctx = Depends(require("reports.view")),
+):
+    result = await ctx.session.execute(
+        select(Report, Rehearsal, NAME)
+        .join(
+            Rehearsal,
+            Rehearsal.id == Report.rehearsal_id,
+        )
+        .join(
+            ProductionMember,
+            ProductionMember.id == Report.author_id,
+        )
+        .join(
+            User,
+            User.id == ProductionMember.user_id,
+        )
+        .where(
+            Report.id == report_id,
+            Rehearsal.production_id == ctx.production_id,
+        )
+    )
+
+    row = result.one_or_none()
+
+    if row is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Report not found.",
+        )
+
+    report, rehearsal, author = row
+
+    report_data = report_to_out(
+        report,
+        rehearsal,
+        author,
+    ).model_dump()
+
+    pdf = await run_in_threadpool(
+        generate_report_pdf,
+        report_data,
+    )
+
+    filename = (
+        f"StageHub-Rehearsal-Report-"
+        f"{report_data['date']}-"
+        f"{str(report_id)[:8]}.pdf"
+    )
+
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{filename}"'
+            ),
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @api.post("/rehearsals/{rehearsal_id}/reports", response_model=ReportOut, status_code=201)
@@ -1624,6 +1735,12 @@ async def patch_user(
     else:
         permissions = ROLE_PERMISSIONS[target]
 
+    if not ctx.user.is_superuser:
+        if not set(permissions).issubset(set(ctx.permissions)):
+            raise HTTPException(
+                403,
+                "You cannot grant permissions you do not have."
+            )
     # never leave the show without an administrator who can manage users
     manages_now = user.is_superuser and "users.manage" in permissions_of(user, member)
     manages_after = target == "Administrator" and "users.manage" in permissions

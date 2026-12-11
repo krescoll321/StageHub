@@ -68,7 +68,13 @@ with sync_playwright() as p:
 
         # --- wrong password
         sign_in("manager@stagehub.com", "wrong")
-        check("wrong password alerts and stays on login", dialogs[-1:] == ["Invalid email or password."] and page.locator("#email").is_visible())
+        login_error = page.get_by_role("alert")
+        login_error.wait_for()
+        check(
+            "wrong password displays an error and stays on login",
+            login_error.inner_text().strip() == "Invalid email or password."
+            and page.locator("#email").is_visible(),
+        )
 
         # --- stage manager
         sign_in("manager@stagehub.com")
@@ -76,8 +82,17 @@ with sync_playwright() as p:
         check("manager sees Schedule Management and Roster", "Schedule Management" in buttons and "Roster" in buttons)
         check("manager does not see User Management", "User Management" not in buttons)
         nav("Dashboard")
-        cards = [c.inner_text().strip() for c in page.locator(".dashboard-card h2").all()]
-        check("dashboard counts come from the database (4 cast, 3 scenes, 2 conflicts)", cards == ["4", "3", "2"])
+        cards = {
+            card.locator(".dashboard-stat-label").inner_text().strip():
+            card.locator(".dashboard-stat-value").inner_text().strip()
+            for card in page.locator(".dashboard-card").all()
+        }
+        check("dashboard counts come from the database", cards == {
+            "Cast Members": "4",
+            "Scenes": "3",
+            "Scheduled Rehearsals": "0",
+            "Recorded Conflicts": "2",
+        })
 
         nav("Roster")
         body = page.locator("main").inner_text()
@@ -128,8 +143,20 @@ with sync_playwright() as p:
         nav("Attendance")
         page.get_by_label("Attendance for Test Performer 1").select_option("late")
         settle()
-        att_counts = [el.inner_text().strip() for el in page.locator(".attendance-summary strong").all()]
-        check("attendance update saves and updates summary", att_counts == ["0", "1", "0"])
+        att_counts = {
+            card.locator("span").inner_text().strip():
+            card.locator("strong").inner_text().strip()
+            for card in page.locator(".attendance-summary-card").all()
+        }
+        check("attendance update saves and updates summary", att_counts == {
+            "Total Called": "2", "Present": "0", "Late": "1",
+            "Absent": "0", "Not Marked": "1",
+        })
+        page.reload()
+        settle()
+        nav("Attendance")
+        check("attendance survives a reload",
+              page.get_by_label("Attendance for Test Performer 1").input_value() == "late")
 
         nav("Reminders")
         page.get_by_role("button", name="Preview Reminders (No Sending)").click()
@@ -149,9 +176,18 @@ with sync_playwright() as p:
         settle()
         check(
             "report saves to the database and previews",
-            "Report saved to the database." in page.locator("main").inner_text()
+            "Report saved successfully." in page.locator("main").inner_text()
             and "Great blocking work" in page.locator(".report-preview").inner_text(),
         )
+
+        saved_report_id = page.get_by_label("Select saved report").input_value()
+        page.reload()
+        settle()
+        nav("Reports")
+        page.get_by_label("Select saved report").select_option(saved_report_id)
+        settle()
+        check("saved report survives a reload",
+              "Great blocking work" in page.locator(".report-preview").inner_text())
 
         # delete the rehearsal we made (cascades to calls, attendance, and report)
         nav("Schedule Management")

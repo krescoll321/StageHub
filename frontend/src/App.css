@@ -11,7 +11,10 @@
 .main-content {
   flex: 1;
   min-width: 0;
-  max-width: 1200px;
+  max-width: 1400px;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 auto;
   padding: 40px;
 }
 
@@ -231,5 +234,53 @@ tbody tr:last-child td {
 
   table {
     font-size: 14px;
+  }
+}
+
+.session-loading {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+  background-color: #f5f5f5;
+  color: #222;
+}
+
+.session-loading-brand {
+  color: #b8530e;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 2px;
+}
+
+.session-loading h1 {
+  margin: 8px 0 24px;
+  font-size: 36px;
+}
+
+.session-loading p {
+  color: #666;
+  font-size: 14px;
+}
+
+.session-loading-spinner {
+  width: 32px;
+  height: 32px;
+  border: 3px solid #dedede;
+  border-top-color: #f47920;
+  border-radius: 50%;
+  animation: session-spin 0.8s linear infinite;
+}
+
+@keyframes session-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-loading-spinner {
+    animation: none;
   }
 }
