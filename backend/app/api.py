@@ -299,6 +299,7 @@ class AttendanceOut(BaseModel):
     performer: str
     character: str
     status: str
+    messagingId: int | None = None
 
 
 class RehearsalOut(BaseModel):
@@ -319,6 +320,17 @@ def clean_optional(val: str | None) -> str | None:
         return None
     stripped = val.strip()
     return stripped or None
+
+
+class MessagingLinkIn(BaseModel):
+    email: str
+    messagingId: int
+
+
+class MessagingLinkOut(BaseModel):
+    email: str
+    name: str
+    messagingId: int
 
 
 def hhmm(t: dt.time) -> str:
@@ -1231,12 +1243,19 @@ async def get_attendance(
         )
     )
     statuses = dict(rows.all())
+    msg_rows = await s.execute(
+        select(ProductionMember.id, User.messaging_id)
+        .join(User, User.id == ProductionMember.user_id)
+        .where(ProductionMember.production_id == pid)
+    )
+    messaging_ids = dict(msg_rows.all())
     return [
         AttendanceOut(
             memberId=str(member_id),
             performer=name,
             character=character,
             status=statuses.get(member_id, "not_marked"),
+            messagingId=messaging_ids.get(member_id),
         )
         for member_id, name, character in cast
     ]
@@ -1827,6 +1846,46 @@ async def generate_schedule(ctx: Ctx = Depends(require("schedule.edit"))):
             for assignment in assignments
         ],
     }
+
+# Link a user to a messaging ID 
+@api.post("/messaging/link", response_model=MessagingLinkOut)
+async def link_messaging(
+    body: MessagingLinkIn, ctx: Ctx = Depends(require("attendance.edit"))
+):
+    s, pid = ctx.session, ctx.production_id
+    wanted = body.email.strip().lower()
+    rows = await production_users(s, pid)
+    user = next((u for u, _ in rows if u.email.lower() == wanted), None)
+    if user is None:
+        raise HTTPException(404, f"No user found with email '{body.email}'.")
+
+    # If this messaging_id was previously linked to another account, unlink it first
+    previous = await s.scalar(
+        select(User).where(User.messaging_id == body.messagingId, User.id != user.id)
+    )
+    if previous is not None:
+        previous.messaging_id = None
+        await s.flush()
+
+    user.messaging_id = body.messagingId
+    await s.commit()
+    return MessagingLinkOut(
+        email=user.email,
+        name=user.full_name or user.email,
+        messagingId=user.messaging_id,
+    )
+
+
+@api.get("/messaging/user/{messaging_id}", response_model=StageHubUser)
+async def get_user_by_messaging_id(
+    messaging_id: int, ctx: Ctx = Depends(require("attendance.view"))
+):
+    rows = await production_users(ctx.session, ctx.production_id)
+    found = next(((u, m) for u, m in rows if u.messaging_id == messaging_id), None)
+    if found is None:
+        raise HTTPException(404, "No StageHub account is linked to this messaging ID.")
+    user, member = found
+    return to_user(user, member)
 
 
 @api.delete("/schedule/solver")

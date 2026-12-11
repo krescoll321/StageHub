@@ -3,10 +3,11 @@ import os
 import ssl
 import smtplib
 from email.message import EmailMessage
+from pathlib import Path
 
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")  # backend/.env
 
 
 def send_email(target_email: str, subject: str, message_text: str) -> None:
@@ -34,13 +35,11 @@ def send_email(target_email: str, subject: str, message_text: str) -> None:
         server.send_message(msg)
 
 
-def send_email_notification(target_email: str, message_text: str):
+def send_email_notification(target_email, message_text, subject="Rehearsal Reminder"):
     try:
-        send_email(
-            target_email,
-            "Rehearsal Reminder",
-            message_text,
-        )
+        send_email(target_email, subject, message_text)
         print(f"Email sent successfully to {target_email}!")
+        return True
     except Exception as exc:
-        print(f"Failed to send rehearsal reminder: {exc}")
+        print(f"Failed to send email to {target_email}: {exc}")
+        return False
