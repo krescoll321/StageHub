@@ -1,4 +1,5 @@
 """Load the demo production the frontend used to hard-code. Safe to run twice; pass --reset to re-seed."""
+import os
 import sys
 import uuid
 from datetime import date, time
@@ -28,7 +29,8 @@ from app.db.models import (
 from app.db.session import session_scope
 
 NAME, SEASON = "Dear Evan Hansen", "Fall 2026"
-PASSWORD = "demo123"
+# demo123 is published in the README, so a hosted copy sets its own SEED_PASSWORD
+PASSWORD = os.environ.get("SEED_PASSWORD", "demo123")
 
 # email, full name, membership role (None = administrator, who is not a member), phone, pronouns
 USERS = [
@@ -208,7 +210,7 @@ def main():
                         role_granted=role_granted,
                     )
                 )
-    print(f"Seeded {NAME}: {len(USERS)} users, password '{PASSWORD}'")
+    print(f"Seeded {NAME}: {len(USERS)} users")
 
 
 if __name__ == "__main__":
