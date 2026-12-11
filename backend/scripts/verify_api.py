@@ -3,6 +3,7 @@
 The API commits through its own sessions, so this script puts back whatever it changes.
 """
 import asyncio
+import os
 import sys
 import uuid
 from pathlib import Path
@@ -451,6 +452,36 @@ async def run_checks(anon, admin, manager, performer):
     check("unknown user is 404", r.status_code == 404)
     check("bad permission name is rejected", (await admin.patch(f"/api/users/{perf['id']}", json={"permissions": ["root"]})).status_code == 422)
     check("admin still intact", (await admin.get("/api/me")).json()["permissions"] == ALL_PERMISSIONS)
+    await check_sign_up(anon, admin)
+
+
+async def check_sign_up(anon, admin):
+    """Sign-up is off by default; when turned on, an admin can approve the new account (no email check exists)."""
+    email = f"signup-{uuid.uuid4().hex[:8]}@gmail.com"
+    body = {"name": "Sign Up Test", "email": email, "password": "long-enough-password"}
+    saved = os.environ.pop("ALLOW_PUBLIC_REGISTRATION", None)
+    newcomer = new_client()
+    try:
+        check("sign-up is off by default", (await anon.post("/api/auth/register", json=body)).status_code == 403)
+        os.environ["ALLOW_PUBLIC_REGISTRATION"] = "true"
+        check("sign-up works when turned on", (await anon.post("/api/auth/register", json=body)).status_code == 201)
+        login_form = {"username": email, "password": body["password"]}
+        check("pending account cannot log in", (await newcomer.post("/api/auth/login", data=login_form)).status_code == 400)
+        pending = (await admin.get("/api/users/pending")).json()
+        uid = next((p["id"] for p in pending if p["email"] == email), None)
+        check("new account is listed as pending", uid is not None)
+        r = await admin.post(f"/api/users/{uid}/approve", json={"role": "Performer"})
+        check("admin can approve the new account", r.status_code == 200)
+        check("approved account can log in", (await newcomer.post("/api/auth/login", data=login_form)).status_code == 204)
+        check("approved account is a Performer", (await newcomer.get("/api/me")).json().get("role") == "Performer")
+    finally:
+        await newcomer.aclose()
+        os.environ.pop("ALLOW_PUBLIC_REGISTRATION", None)
+        if saved is not None:
+            os.environ["ALLOW_PUBLIC_REGISTRATION"] = saved
+        with session_scope() as session:
+            session.execute(delete(ProductionMember).where(ProductionMember.user_id.in_(select(User.id).where(User.email == email))))
+            session.execute(delete(User).where(User.email == email))
 
 
 def set_membership(email, role, permissions):

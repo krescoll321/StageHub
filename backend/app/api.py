@@ -1531,11 +1531,6 @@ async def approve_registration(
             409, "This account is not pending approval."
         )
 
-    if not user.is_verified:
-        raise HTTPException(
-            409, "The email address must be verified before approval."
-        )
-
     existing_member = await s.scalar(
         select(ProductionMember.id)
         .where(ProductionMember.user_id == user.id)

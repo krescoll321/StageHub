@@ -825,7 +825,6 @@
   font-size: 14px;
 }
 
-.pending-notice,
 .pending-error,
 .pending-success {
   padding: 12px 14px;
@@ -835,12 +834,6 @@
   font-size: 13px;
   line-height: 1.5;
   overflow-wrap: anywhere;
-}
-
-.pending-notice {
-  background: #fff8e8;
-  border-color: #ecd8a5;
-  color: #805500;
 }
 
 .pending-error {

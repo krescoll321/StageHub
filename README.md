@@ -23,7 +23,7 @@ StageHub is a web app for **ISU Theatre (Stevens Performing Arts Center)**. It k
 | **Designer** | Production team and crew | View Dashboard, Schedule, Roster, and Reports |
 | **Performer** | Cast members | View Dashboard, Schedule, and Roster; add and edit their own Conflicts |
 
-**Sign-Up and Approval:** New users click **Create Account** on the login page to submit a request. An Administrator reviews pending requests under **User Management**, approves the account, and picks their role before they can sign in.
+**Sign-Up and Approval:** New users click **Create Account** on the login page to submit a request. An Administrator reviews pending requests under **User Management**, approves the account, and picks their role before they can sign in. Sign-up is off unless the server's `backend/.env` has `ALLOW_PUBLIC_REGISTRATION=true` (then restart the backend); Administrators can always add accounts directly from **User Management**.
 
 ---
 
