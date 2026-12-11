@@ -1,41 +1,54 @@
 # StageHub
 
-Theatre production and rehearsal management platform built for the **Stevens Performing Arts Center (ISU Theatre)**. StageHub replaces scattered spreadsheets and manual call sheets with a unified PostgreSQL-backed web application featuring constraint-based automatic rehearsal scheduling via **Google OR-Tools (CP-SAT)**.
+StageHub is a web app for **ISU Theatre (Stevens Performing Arts Center)**. It keeps rehearsal schedules, performer conflicts, cast lists, attendance, and rehearsal reports in one place instead of separate spreadsheets. It also includes an automatic scheduler built with **Google OR-Tools**.
 
 ---
 
-## Key Features
+## Main Features
 
-- **Constraint-Based Automatic Scheduling (Google OR-Tools CP-SAT):** Automatically assigns scenes to available room/time slots while enforcing hard cast conflicts, scene duration limits (`est_minutes`), room collision prevention, and actor double-booking rules, while optimizing soft performer preferences and supporting best-effort partial schedules.
-- **Manual Schedule Management:** Create, edit, and delete rehearsals with real-time cast conflict detection, database-driven suggested slots, room assignments, automatic `rehearsal_calls` syncing, and safe solver-schedule reset (`DELETE /api/schedule/solver`) that protects rehearsals with recorded attendance or reports.
-- **Performer Availability & Conflicts:** Performers submit and manage their own hard unavailability and soft scheduling preferences; Stage Managers and Administrators can review and manage conflicts across the entire company.
-- **Scenes, Rehearsal Slots & Cast Roster:** Manage scenes (acts, labels, page ranges, estimated durations), available rehearsal windows and rooms, and member-to-character castings with scene assignments.
-- **Attendance, Rehearsal Reports & Notifications:** Track per-rehearsal attendance with UTC `check_in_time` timestamps, auto-fill structured rehearsal reports from recorded attendance, preview SMS call reminders, send Gmail SMTP notifications, and query upcoming rehearsals via the Telegram bot (`backend/Messaging/BotTesting/bot.py`).
-- **Role-Based Access Control & Registration Review:** Cookie/JWT authentication (`Administrator`, `Stage Manager`, `Designer`, `Performer`) with per-member permission overrides (`production_members.permissions`), self-registration (`@isu.edu` / Gmail) with Administrator approval (`users.account_status`), and soft user removal.
+- **Automatic and Manual Scheduling:** Use Google OR-Tools to build a schedule from open rehearsal slots, scene lengths, rooms, and cast conflicts, or add and edit rehearsals by hand with live conflict warnings. **Clear Solver Schedule** removes auto-generated rehearsals without touching any rehearsal that already has attendance or a report.
+- **Performer Conflicts:** Performers can enter times they cannot attend (hard conflicts) or prefer to avoid (soft conflicts). Stage Managers and Administrators can view and edit conflicts for everyone.
+- **Scenes, Rehearsal Slots, and Roster:** Add scenes (with page ranges and estimated minutes), set available rooms and rehearsal windows, and assign members to characters.
+- **Attendance, Reports, and Reminders:** Mark attendance with check-in timestamps, fill rehearsal reports from recorded attendance, preview SMS call reminders, send email updates, and check upcoming rehearsals with the Telegram bot.
+- **Accounts and Roles:** Users can sign up from the login page for an Administrator to review and approve. Administrators can also set roles and override permissions per person.
+
+---
+
+## User Roles
+
+| Role | Typical Users | Default Access |
+|---|---|---|
+| **Administrator** | Faculty, production leads, admins | Full access: User Management, Registration Approval, Roster Editing, Scheduling, Scenes & Slots, Conflicts, Attendance, Reports, Reminders |
+| **Stage Manager** | Stage management team | Schedule Management, Automatic Scheduling, Scenes & Slots, All Conflicts, Attendance, Reports, Reminders |
+| **Designer** | Production team and crew | View Dashboard, Schedule, Roster, and Reports |
+| **Performer** | Cast members | View Dashboard, Schedule, and Roster; add and edit their own Conflicts |
+
+**Sign-Up and Approval:** New users click **Create Account** on the login page to submit a request. An Administrator reviews pending requests under **User Management**, approves the account, and picks their role before they can sign in.
 
 ---
 
 ## Tech Stack
 
-| Layer | Technology |
+| Layer | Tools |
 |---|---|
 | **Frontend** | React 19, TypeScript, Vite |
 | **Backend API** | Python 3.12, FastAPI, FastAPI-Users (cookie + JWT), SQLAlchemy 2 (sync + async), Alembic |
 | **Database** | PostgreSQL 16 (`psycopg` + `asyncpg`) |
-| **Scheduling Solver** | Google OR-Tools CP-SAT (`ortools`) |
-| **Testing & CI** | Python DB/API/Solver verification scripts, ESLint + `tsc`, Playwright Chromium E2E, GitHub Actions |
+| **Scheduler** | Google OR-Tools CP-SAT (`ortools`) |
+| **Testing and CI** | Python DB/API/Solver scripts, ESLint + TypeScript, Playwright Chromium E2E, GitHub Actions |
 
 ---
 
-## Quick Start (Local Development)
+## Run Locally
 
-### Prerequisites
-- **Docker Desktop** (for PostgreSQL 16)
+### Requirements
+- **Docker Desktop** (open and running, for PostgreSQL 16)
 - **Python 3.12+**
 - **Node.js 22+** (or 24)
 
-### 1. Start PostgreSQL and the Backend API
+### 1. Start PostgreSQL and the Backend
 
+**Windows (PowerShell):**
 ```powershell
 cd backend
 Copy-Item .env.example .env
@@ -50,10 +63,24 @@ python scripts/seed.py
 uvicorn app.api:app --reload
 ```
 
-- FastAPI runs at `http://localhost:8000` (interactive Swagger docs at `http://localhost:8000/docs`).
-- On macOS/Linux or Git Bash, activate the virtual environment with `source .venv/bin/activate` (or `.venv/Scripts/activate`).
+**macOS / Linux / Git Bash:**
+```bash
+cd backend
+cp .env.example .env
+docker compose up -d db
 
-### 2. Start the Frontend Web App
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+alembic upgrade head
+python scripts/seed.py
+uvicorn app.api:app --reload
+```
+
+The API runs at `http://localhost:8000`, with interactive API docs at `http://localhost:8000/docs`.
+
+### 2. Start the Frontend
 
 In a second terminal:
 
@@ -63,24 +90,28 @@ npm install
 npm run dev
 ```
 
-- Open `http://localhost:5173`. Vite proxies `/api` requests to `http://localhost:8000` on the same origin so authentication cookies work without CORS configuration.
+Open **`http://localhost:5173`**. Vite forwards `/api` requests to `http://localhost:8000` on the same origin so login cookies work locally.
+
+> **Common issues:**
+> - If `alembic upgrade head` hangs or refuses the connection, check that Docker Desktop is running and `docker compose up -d db` succeeded.
+> - If the login screen says *"Cannot reach the server"*, check that `uvicorn app.api:app --reload` is running in your first terminal.
 
 ---
 
-## Demo Accounts
+## Demo Accounts and Resetting Data
 
-`backend/scripts/seed.py` seeds a sample production (**Dear Evan Hansen — Fall 2026**) with 6 accounts (all using password **`demo123`**), 3 scenes, 4 cast assignments, 6 rehearsal slots (`Main Stage`), hard & soft conflicts, and show codes (`DEHCAST`, `DEHCREW`):
+`backend/scripts/seed.py` loads a sample show (**Dear Evan Hansen — Fall 2026**) with 6 accounts (all using password **`demo123`**), 3 scenes, 4 cast assignments, 6 rehearsal slots (`Main Stage`), hard and soft conflicts, and show codes (`DEHCAST`, `DEHCREW`):
 
-| Email | Role | Password | Key Capabilities |
+| Email | Role | Password | What to Try |
 |---|---|---|---|
-| `admin@stagehub.com` | Administrator | `demo123` | Full access: User Management, Registration Approval, Roster Editing, Scheduling, Attendance, Reports |
-| `manager@stagehub.com` | Stage Manager | `demo123` | Schedule Management, OR-Tools Solver, Scenes & Slots, All Conflicts, Attendance, Reports, Reminders |
-| `performer@stagehub.com` | Performer (Evan Hansen) | `demo123` | View Schedule & Roster, submit & manage own Conflicts |
-| `performer2@stagehub.com` | Performer (Heidi Hansen) | `demo123` | View Schedule & Roster, submit & manage own Conflicts |
-| `performer3@stagehub.com` | Performer (Connor Murphy) | `demo123` | View Schedule & Roster, submit & manage own Conflicts |
-| `performer4@stagehub.com` | Performer (Zoe Murphy) | `demo123` | View Schedule & Roster, submit & manage own Conflicts |
+| `admin@stagehub.com` | Administrator | `demo123` | Manage users, review registrations, edit the cast roster |
+| `manager@stagehub.com` | Stage Manager | `demo123` | Click **Generate Schedule**, edit scenes and slots, take attendance, write reports |
+| `performer@stagehub.com` | Performer (Evan Hansen) | `demo123` | View schedule and add or edit personal conflicts |
+| `performer2@stagehub.com` | Performer (Heidi Hansen) | `demo123` | View schedule and conflicts |
+| `performer3@stagehub.com` | Performer (Connor Murphy) | `demo123` | View schedule and conflicts |
+| `performer4@stagehub.com` | Performer (Zoe Murphy) | `demo123` | View schedule and conflicts |
 
-To wipe and re-seed the demo production at any time:
+To wipe test changes and restore the demo show:
 
 ```powershell
 cd backend
@@ -89,11 +120,71 @@ python scripts/seed.py --reset
 
 ---
 
-## Database Schema & ER Diagram
+## Hosting and Next-Cohort Handover
 
-All 16 PostgreSQL tables are defined in [backend/app/db/models.py](backend/app/db/models.py) and managed via Alembic migrations in [backend/migrations/versions/](backend/migrations/versions/).
+In production, FastAPI serves both `/api` and the built React files (`frontend/dist`) from one port, so login cookies work on the same origin with no CORS setup.
 
-> **History Protection Design:** Foreign keys pointing to `production_members` (`castings`, `conflicts`, `rehearsal_calls`, `attendance`, `reports`) use `ON DELETE RESTRICT` so removing a member cannot silently wipe historical records. Deleting a `rehearsal` uses `ON DELETE CASCADE` to clean up its `rehearsal_scenes`, `rehearsal_calls`, `attendance`, and `reports`.
+### Option A: ISU `portneuf.cose.isu.edu` (No Docker, No `sudo`)
+
+To run StageHub on ISU's CS server for class demos and the next cohort, everything installs inside your home folder (`~/.stagehub`) without `sudo`:
+
+```bash
+ssh <your-isu-username>@portneuf.cose.isu.edu
+git clone https://github.com/krescoll321/StageHub.git
+cd StageHub
+bash deploy/portneuf_deploy.sh
+```
+
+The script sets up a private PostgreSQL 16 database, Python 3.12 (via `uv`), and Node.js, builds `frontend/dist`, runs migrations and `seed.py`, starts FastAPI on port **`8080`**, and adds an `@reboot` cron job.
+
+- **How to open it today:** `portneuf`'s firewall blocks port `8080` from outside the server, even on ISU VPN. While on campus or connected to ISU VPN, open an SSH tunnel from your computer:
+  ```bash
+  ssh -L 8080:127.0.0.1:8080 <your-isu-username>@portneuf.cose.isu.edu
+  ```
+  Then open **`http://localhost:8080`** in your browser. Because this requires an SSH login on `portneuf`, only people with a `portneuf` account (the professor and students in the class) can open it right now. Cast and crew without a `portneuf` account cannot open it directly until CS IT opens port `8080` in the firewall or puts Apache/Nginx in front of `127.0.0.1:8080`.
+- **Update after new commits are merged:**
+  ```bash
+  cd ~/StageHub && git pull && bash deploy/portneuf_deploy.sh
+  ```
+- See **[DEPLOY.md](DEPLOY.md)** for restarting, stopping, checking logs, resetting demo data, `psql` access, and handing off to the next cohort.
+
+### Option B: Docker
+
+The root [Dockerfile](Dockerfile) builds one image that compiles the frontend and runs FastAPI. The Docker image was tested locally and should work on any host that can run a Dockerfile and provide PostgreSQL.
+
+Set these environment variables on the host:
+
+| Variable | Value |
+|---|---|
+| `DATABASE_URL` | PostgreSQL connection address (`postgres://`, `postgresql://`, and `?sslmode=require` are all accepted). |
+| `AUTH_SECRET` | A long random string for signing login cookies, e.g. `python -c "import secrets; print(secrets.token_hex(32))"` |
+| `SEED_PASSWORD` | Password for seeded demo accounts. Set your own on a public host because `demo123` is listed in this README. |
+| `COOKIE_SECURE` | Defaults to `true` (for HTTPS and localhost). Set `false` only on plain-HTTP servers without TLS (such as `http://portneuf.cose.isu.edu:8080`). |
+| `PORT` | Usually set by the host; defaults to `8000`. |
+
+Each start runs `alembic upgrade head`, then `scripts/seed.py`. `seed.py` only loads the demo data when the show does not exist yet. Changing `SEED_PASSWORD` later does not change existing accounts; run `python scripts/seed.py --reset` against the database for that.
+
+To test the image locally against your dev database:
+
+```powershell
+docker build -t stagehub .
+docker run -p 8000:8000 -e DATABASE_URL=postgresql://stagehub:devpass@host.docker.internal:5432/stagehub -e AUTH_SECRET=local-only stagehub
+```
+
+Then open **`http://localhost:8000`**.
+
+---
+
+## Database Schema and ER Diagram
+
+All 16 PostgreSQL tables live in [backend/app/db/models.py](backend/app/db/models.py) and are managed by Alembic migrations in [backend/migrations/versions/](backend/migrations/versions/). They fall into four groups:
+
+1. **Accounts and Access:** `users`, `person_sensitive` (medical and emergency contact info), `production_members` (roles and permission overrides), `show_codes`
+2. **Show and Casting:** `productions`, `characters`, `castings`, `scenes`, `scene_characters`
+3. **Conflicts and Scheduling:** `conflicts`, `rehearsal_slots`, `rehearsals`, `rehearsal_scenes`, `rehearsal_calls`
+4. **Attendance and Reports:** `attendance`, `reports`
+
+> **History Protection:** Deleting a member is blocked (`ON DELETE RESTRICT`) if they have castings, conflicts, calls, attendance, or reports so past show records are not silently lost. Deleting a rehearsal removes its linked scenes, calls, attendance, and reports (`ON DELETE CASCADE`).
 
 ```mermaid
 erDiagram
@@ -284,11 +375,12 @@ erDiagram
 
 ---
 
-## Automated Tests & Verification
+## Automated Tests
 
-GitHub Actions runs three automated workflows on pull requests and pushes to `main` (`.github/workflows/db-ci.yml`, `frontend-ci.yml`, `e2e-ci.yml`).
+GitHub Actions runs three checks on pull requests and pushes to `main` (`.github/workflows/db-ci.yml`, `frontend-ci.yml`, and `e2e-ci.yml`).
 
-### Backend & Solver Checks
+### Backend, Database, and Solver
+Checks schema rules, API routes and permissions, and the OR-Tools scheduler:
 ```powershell
 cd backend
 alembic check
@@ -298,56 +390,20 @@ python scripts/verify_solver.py
 python scripts/verify_advanced_solver.py
 ```
 
-### Frontend Lint & Build
+### Frontend Lint and Build
+Checks ESLint rules, TypeScript types, and the Vite build:
 ```powershell
 cd frontend
 npm run lint
 npm run build
 ```
 
-### End-to-End Browser Tests (Playwright)
-See [e2e/README.md](e2e/README.md) for running `e2e/test_app.py` against a throwaway PostgreSQL database.
+### Browser Tests (Playwright)
+Opens the app in Chromium and clicks through Stage Manager, Performer, and Administrator tasks against a throwaway database. See **[e2e/README.md](e2e/README.md)** for instructions.
 
 ---
 
-## Deploying
-
-The root `Dockerfile` builds one image: it builds the frontend, and FastAPI serves those pages and `/api` from the same address, so no CORS setup is needed. Any host that can run a Dockerfile and provide PostgreSQL works.
-
-Set these environment variables on the host:
-
-| Variable | Value |
-|---|---|
-| `DATABASE_URL` | The host's PostgreSQL address. `postgres://`, `postgresql://` and `?sslmode=require` are all accepted. |
-| `AUTH_SECRET` | A long random string, e.g. `python -c "import secrets; print(secrets.token_hex(32))"` |
-| `SEED_PASSWORD` | Password for the demo accounts. Set your own, because `demo123` is published in this README. |
-| `COOKIE_SECURE` | Defaults to `true`. Set `false` only for plain-HTTP intranet hosts without TLS (such as `http://portneuf.cose.isu.edu:8080`). |
-| `PORT` | Usually set by the host; defaults to `8000`. |
-
-Each start runs `alembic upgrade head`, then `seed.py`, which only loads the demo data into an empty database. Changing `SEED_PASSWORD` later does not change existing accounts; run `python scripts/seed.py --reset` against the hosted database for that. Serve the site over HTTPS (hosts do this by default), because the login cookie is marked Secure unless `COOKIE_SECURE=false` is explicitly set.
-
-To try the image locally against the dev database:
-
-```powershell
-docker build -t stagehub .
-docker run -p 8000:8000 -e DATABASE_URL=postgresql://stagehub:devpass@host.docker.internal:5432/stagehub -e AUTH_SECRET=local-only stagehub
-```
-
-Then open `http://localhost:8000`.
-
-### Deploying on ISU `portneuf.cose.isu.edu` (No Docker / No Sudo)
-
-For hosting on ISU's shared Linux server `portneuf.cose.isu.edu` (including next-semester cohort handover), use the rootless installer script — it sets up a private user-space PostgreSQL 16 cluster, Python 3.12 (`uv`), Node.js, builds `frontend/dist`, migrates/seeds the database, starts Uvicorn, and configures `@reboot` autostart:
-
-```bash
-bash deploy/portneuf_deploy.sh
-```
-
-See [DEPLOY.md](DEPLOY.md) for full SSH deployment, off-campus tunneling, logs, database reset, and cohort handover instructions.
-
----
-
-## Repository Layout
+## Folder Layout
 
 ```text
 StageHub/
@@ -356,12 +412,12 @@ StageHub/
 │   ├── migrations/         # Alembic migration history
 │   ├── scripts/            # seed.py, verify_db.py, verify_api.py, verify_solver.py, verify_advanced_solver.py
 │   ├── Messaging/          # Email, Google Chat, and Telegram bot scripts
-│   └── README.md           # Detailed backend setup & API reference
-├── frontend/               # React 19 + TypeScript + Vite web client
-├── e2e/                    # Playwright Chromium end-to-end test suite (see e2e/README.md)
+│   └── README.md           # Backend setup and API route list
+├── frontend/               # React 19 + TypeScript + Vite web app
+├── e2e/                    # Playwright Chromium browser tests (see e2e/README.md)
 ├── solver/                 # Standalone OR-Tools scheduling prototype
-├── deploy/                 # Rootless portneuf.cose.isu.edu deployment scripts (portneuf_deploy.sh, start.sh, stop.sh)
-├── DEPLOY.md               # Step-by-step portneuf.cose.isu.edu hosting & next-cohort handover guide
-├── Dockerfile              # One-container build for hosting (see Deploying)
+├── deploy/                 # portneuf.cose.isu.edu scripts (portneuf_deploy.sh, start.sh, stop.sh)
+├── DEPLOY.md               # portneuf.cose.isu.edu setup and next-cohort handover guide
+├── Dockerfile              # Single-container Docker build
 └── .github/workflows/      # CI jobs (db-ci, frontend-ci, e2e-ci)
 ```

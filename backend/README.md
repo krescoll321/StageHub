@@ -28,6 +28,8 @@ Login is `POST /api/auth/login` (form fields `username` and `password`), which s
 
 | Route | Needs |
 |---|---|
+| `GET /api/health` | public |
+| `POST /api/auth/register` | public |
 | `GET /api/me`, `/api/scenes`, `/api/conflicts` | any member |
 | `POST /api/scenes`, `PUT` and `DELETE /api/scenes/{uuid}` | `schedule.edit` |
 | `GET /api/conflicts/detail`, `POST /api/conflicts`, `PUT` and `DELETE /api/conflicts/{id}` | `schedule.view` (all members if `schedule.edit`) |
@@ -45,10 +47,11 @@ Login is `POST /api/auth/login` (form fields `username` and `password`), which s
 | `GET /api/reports` | `reports.view` |
 | `POST /api/rehearsals/{id}/reports` | `reports.create` |
 | `GET /api/users`, `PATCH /api/users/{id}` | `users.manage` |
+| `GET /api/users/pending`, `POST /api/users/{id}/approve`, `POST /api/users/{id}/reject`, `POST /api/users`, `DELETE /api/users/{id}` | `users.manage` (administrator) |
 
 The UI's roles map onto the database like this: Administrator is `users.is_superuser`, Stage Manager is `stage_manager`, Designer is `production_team` or `crew`, Performer is `cast`. A user gets their role's default permissions unless `production_members.permissions` holds an override. The defaults live in `app/api.py` and `frontend/src/types/permissions.ts`; change both together.
 
-Roster performers are matched by name against existing accounts, so someone must have an account before they can be cast. There is no sign-up route yet.
+Roster performers are matched by name against active accounts, so someone must have an account before they can be cast (created through self-registration and administrator approval, or `POST /api/users`).
 
 ## Changing the schema
 
