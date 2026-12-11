@@ -1,52 +1,50 @@
 # Deploying StageHub on `portneuf.cose.isu.edu`
 
-This guide covers deploying StageHub on Idaho State University's CS server **`portneuf.cose.isu.edu`** using a standard student SSH account (**no `sudo` and no Docker required**) and handing the server over to the next semester's cohort.
+This guide explains how to run StageHub on Idaho State University's CS server (**`portneuf.cose.isu.edu`**) using a normal student SSH account (no `sudo` and no Docker required), and how to hand it off to the next cohort.
 
 ---
 
-## 1. Quick First-Time Deploy on `portneuf.cose.isu.edu`
+## 1. First-Time Setup on `portneuf.cose.isu.edu`
 
-1. SSH into `portneuf`:
+1. SSH into `portneuf` (from campus or connected to ISU VPN):
    ```bash
    ssh <your-isu-username>@portneuf.cose.isu.edu
    ```
-2. Clone the repository into your home directory:
+2. Clone the repo into your home folder:
    ```bash
    git clone https://github.com/krescoll321/StageHub.git
    cd StageHub
    ```
-   > **If the GitHub repository is private:** GitHub will prompt for your GitHub username and a Personal Access Token (PAT) as the password, or you can configure an SSH key. Alternatively, you can upload your local working copy from Windows PowerShell via `scp`:
+   > **If the repo is ever made private:** GitHub will ask for your username and a Personal Access Token (or an SSH key). You can also copy your local folder over from Windows PowerShell with `scp`:
    > ```powershell
-   > tar --exclude=.git --exclude=node_modules --exclude=.venv --exclude=dist --exclude=.env -czf stagehub.tar.gz -C C:\Users\Pramesh\projects StageHub
+   > tar --exclude=.git --exclude=node_modules --exclude=.venv --exclude=dist --exclude=.env -czf stagehub.tar.gz -C C:\path\to\projects StageHub
    > scp stagehub.tar.gz <your-isu-username>@portneuf.cose.isu.edu:~/
    > ```
    > Then on `portneuf`: `tar -xzf ~/stagehub.tar.gz && cd ~/StageHub`.
-3. Run the one-command rootless installer:
+3. Run the installer script:
    ```bash
    bash deploy/portneuf_deploy.sh
    ```
-   To set a custom password for the seeded demo accounts instead of the default `demo123`:
+   To use a custom password for the demo accounts instead of `demo123`:
    ```bash
    SEED_PASSWORD='your-demo-password' bash deploy/portneuf_deploy.sh
    ```
+   Note: `seed.py` only loads demo data when the show does not exist yet. Changing `SEED_PASSWORD` later does not change existing accounts; run `./.venv/bin/python scripts/seed.py --reset` inside `~/StageHub/backend` to apply a new password.
 
-The script prints the live URL (default `http://portneuf.cose.isu.edu:8080`) once `/api/health` and the built React frontend both respond with HTTP `200`.
+When the script finishes, it checks `/api/health` and `/` and prints the port StageHub is listening on (default `8080`).
 
 ---
 
 ## 2. Opening StageHub in a Browser
 
-- **On ISU Campus Network or ISU VPN:**
-  Open the URL printed at the end of the deploy script, typically:
-  ```text
-  http://portneuf.cose.isu.edu:8080
-  ```
-- **Off-Campus (if the campus/host firewall blocks port `8080` externally):**
-  Open an SSH tunnel from your laptop and keep that terminal open:
+- **Current access (SSH tunnel):**
+  `portneuf`'s firewall currently blocks port `8080` from outside the server, even when connected to ISU VPN. To open StageHub, run this from your computer (on campus or connected to ISU VPN) and leave that terminal open:
   ```bash
   ssh -L 8080:127.0.0.1:8080 <your-isu-username>@portneuf.cose.isu.edu
   ```
-  Then open **`http://localhost:8080`** in your browser. (Replace `8080` if your deploy printed a different `STAGEHUB_PORT`.)
+  Then open **`http://localhost:8080`** in your browser. (Replace `8080` if the deploy script picked a different `STAGEHUB_PORT`.)
+- **Who can use the tunnel:**
+  Because this uses SSH, only people with a `portneuf` login (the professor and students in the class) can open it this way. Cast and crew without a `portneuf` account cannot reach it until CS IT either opens port `8080` in `portneuf`'s firewall or adds an Apache/Nginx reverse proxy to `http://127.0.0.1:8080`. Once that is in place, `http://portneuf.cose.isu.edu:8080` (or the proxied HTTPS address) will open directly without SSH.
 
 ### Demo Accounts
 | Email | Role | Default Password |
@@ -57,76 +55,84 @@ The script prints the live URL (default `http://portneuf.cose.isu.edu:8080`) onc
 
 ---
 
-## 3. How the Rootless `portneuf` Architecture Works
+## 3. How It Runs Without `sudo` or Docker
 
-Student accounts on `portneuf.cose.isu.edu` do not have `sudo`, Docker socket access, `systemd --user` linger, or a global Node.js runtime, and the system Python is `3.14` (newer than pinned binary wheels such as `ortools`). `deploy/portneuf_deploy.sh` solves all of these inside your home directory (`~/.stagehub` and `~/StageHub`):
+Student accounts on `portneuf.cose.isu.edu` do not have `sudo`, Docker access, `systemd --user` linger, or a global Node.js install, and the system Python is `3.14` (newer than pinned packages like `ortools`). `deploy/portneuf_deploy.sh` installs what it needs inside `~/.stagehub` and `~/StageHub`:
 
-- **User-space PostgreSQL 16 (`~/.stagehub/pgdata`):** Initialized using the server's pre-installed `/usr/lib/postgresql/16/bin/initdb` and `pg_ctl`. Listens on `127.0.0.1:<STAGEHUB_PGPORT>` with `scram-sha-256` password auth (so other accounts on `portneuf` cannot access your database) and a `chmod 700` Unix socket directory at `~/.stagehub/pgsock` for local maintenance.
-- **Standalone Python 3.12 (`uv`):** Installs `uv` into `~/.local/bin` and provisions `backend/.venv` with Python 3.12 matching CI and `Dockerfile`.
-- **Standalone Node.js 24 LTS (`~/.stagehub/tools/node`):** Downloads the official Linux tarball without `sudo` and builds `frontend/dist`.
-- **Single-Port FastAPI Serving:** Uvicorn serves both `/api/*` and the compiled React SPA (`frontend/dist`) from one port (`STAGEHUB_PORT`), so cookies stay same-origin with zero CORS configuration.
-- **Plain-HTTP Cookies (`COOKIE_SECURE=false`):** Set automatically in `backend/.env` (`chmod 600`) so browsers retain the session cookie on `http://portneuf.cose.isu.edu:<port>` (while HTTPS hosts keep `COOKIE_SECURE=true` by default).
-- **Reboot Survival (`@reboot` cron):** Installs an idempotent `@reboot` crontab entry calling `deploy/start.sh` so PostgreSQL and Uvicorn come back automatically after Ubuntu kernel reboots.
+- **Private PostgreSQL 16 (`~/.stagehub/pgdata`):** Created with the server's pre-installed `/usr/lib/postgresql/16/bin/initdb` and `pg_ctl`. It listens on `127.0.0.1:<STAGEHUB_PGPORT>` with `scram-sha-256` password auth (so other accounts on `portneuf` cannot connect) and keeps a `chmod 700` Unix socket folder at `~/.stagehub/pgsock` for local maintenance.
+- **Python 3.12 (`uv`):** Installs `uv` in `~/.local/bin` and creates `backend/.venv` with Python 3.12.
+- **Node.js (`~/.stagehub/tools/node`):** Downloads the Linux Node.js tarball without `sudo` and builds `frontend/dist`.
+- **Single-port server:** Uvicorn serves both `/api/*` and `frontend/dist` on one port (`STAGEHUB_PORT`), so cookies stay on the same origin without CORS.
+- **Plain-HTTP cookies (`COOKIE_SECURE=false`):** Written to `backend/.env` (`chmod 600`) so browsers keep the session cookie over plain HTTP. HTTPS hosts keep `COOKIE_SECURE=true` by default.
+- **Restart after server reboots (`@reboot` cron):** Adds an `@reboot` crontab line that runs `deploy/start.sh` so PostgreSQL and Uvicorn start back up if `portneuf` is rebooted.
 
 ---
 
-## 4. Next-Semester Cohort Handover & Day-2 Operations
+## 4. Common Tasks and Next-Cohort Handover
 
-### Pulling Updates & Redeploying
+### Pull Updates and Redeploy
 After merging pull requests to `main`, SSH into `portneuf` and run:
 ```bash
 cd ~/StageHub
 git pull
 bash deploy/portneuf_deploy.sh
 ```
-This preserves `backend/.env` and existing database rows, rebuilds `frontend/dist`, updates Python dependencies, runs `alembic upgrade head`, and restarts Uvicorn cleanly.
+This keeps your existing `backend/.env` and database rows, rebuilds `frontend/dist`, updates Python packages, runs `alembic upgrade head`, and restarts Uvicorn.
 
 ### Start, Restart, and Stop
 ```bash
-bash deploy/start.sh         # Start PostgreSQL (if stopped) and (re)start Uvicorn
+bash deploy/start.sh         # Start PostgreSQL (if stopped) and restart Uvicorn
 bash deploy/stop.sh          # Stop Uvicorn only (keeps PostgreSQL running)
-bash deploy/stop.sh --all    # Stop both Uvicorn and user-space PostgreSQL
+bash deploy/stop.sh --all    # Stop both Uvicorn and PostgreSQL
 ```
 
-### Viewing Logs
+### Check Logs
 ```bash
 tail -f ~/.stagehub/logs/uvicorn.log
 tail -f ~/.stagehub/logs/postgres.log
 tail -f ~/.stagehub/logs/cron.log
 ```
 
-### Resetting the Demo Database
-To wipe changes made during a presentation or QA session and re-seed *Dear Evan Hansen — Fall 2026*:
+### Reset the Demo Database
+To clear test changes and reload *Dear Evan Hansen — Fall 2026*:
 ```bash
 cd ~/StageHub/backend
 ./.venv/bin/python scripts/seed.py --reset
 ```
 
-### Connecting to PostgreSQL with `psql`
-Read your configured port from `~/.stagehub/portneuf.env`, then connect via your private Unix socket:
+### Open `psql` Against Your Database
+Load your port from `~/.stagehub/portneuf.env`, then connect through your private Unix socket:
 ```bash
 source ~/.stagehub/portneuf.env
 "$PG_BIN_DIR/psql" -h ~/.stagehub/pgsock -p "$STAGEHUB_PGPORT" -U stagehub stagehub
 ```
 
-### Running Multiple Student Instances Side-by-Side
-Every student on `portneuf` can run their own isolated StageHub copy without colliding:
-- PostgreSQL port defaults to `50000 + (uid % 10000)` and auto-increments if occupied.
-- HTTP port defaults to `8080` and auto-increments if another student already bound `8080`, or you can choose an explicit port:
+### Running Multiple Student Copies on `portneuf`
+More than one student can run StageHub on `portneuf` at the same time without port conflicts:
+- PostgreSQL defaults to `50000 + (uid % 10000)` and moves up if that port is busy.
+- HTTP defaults to `8080` and moves up if someone else already took `8080`, or you can set one yourself:
   ```bash
   STAGEHUB_PORT=8090 bash deploy/portneuf_deploy.sh
   ```
 
-### Handing Off Ownership to the Next Cohort Lead
-1. Have the new cohort lead SSH into `portneuf.cose.isu.edu` under their own ISU account, clone the repository, and run `bash deploy/portneuf_deploy.sh` (or pick a port with `STAGEHUB_PORT=8080` after the outgoing lead stops the old instance).
-2. The outgoing lead stops their instance and removes their autostart cron entry:
+### Handing Off to the Next Cohort
+1. The next cohort lead SSHes into `portneuf.cose.isu.edu` under their own ISU account, clones the repo, and runs `bash deploy/portneuf_deploy.sh` (or sets `STAGEHUB_PORT=8080` after the previous lead stops theirs).
+2. The outgoing lead stops their copy and removes the `@reboot` cron line:
    ```bash
    cd ~/StageHub
    bash deploy/stop.sh --all
    crontab -l 2>/dev/null | grep -v '# stagehub-autostart' | crontab -
    ```
-3. If the outgoing lead wants to hand over live database contents instead of a fresh seed, dump and restore via `pg_dump`:
+3. To pass along live database data instead of a fresh seed, dump it with `pg_dump` on the outgoing account:
    ```bash
    source ~/.stagehub/portneuf.env
-   "$PG_BIN_DIR/pg_dump" -h ~/.stagehub/pgsock -p "$STAGEHUB_PGPORT" -U stagehub stagehub > stagehub_backup.sql
+   (umask 077 && "$PG_BIN_DIR/pg_dump" --clean --if-exists -h ~/.stagehub/pgsock -p "$STAGEHUB_PGPORT" -U stagehub stagehub > stagehub_backup.sql)
    ```
+   Move `stagehub_backup.sql` privately to the new cohort lead's account (for example with `scp` through your laptop, never through GitHub or a shared folder like `/tmp`), because it holds password hashes and emergency/medical contacts (`person_sensitive`). After the new lead finishes step 1, load the backup cleanly and delete it:
+   ```bash
+   source ~/.stagehub/portneuf.env
+   bash ~/StageHub/deploy/stop.sh
+   "$PG_BIN_DIR/psql" -v ON_ERROR_STOP=1 --single-transaction -h ~/.stagehub/pgsock -p "$STAGEHUB_PGPORT" -U stagehub -d stagehub -f stagehub_backup.sql && rm stagehub_backup.sql
+   cd ~/StageHub && bash deploy/portneuf_deploy.sh
+   ```
+   Once the restore succeeds, also delete `stagehub_backup.sql` from the outgoing account (`rm stagehub_backup.sql`).

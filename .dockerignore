@@ -1,7 +1,6 @@
 .git
 .github
 .vscode
-.claude
 e2e
 solver
 deploy

@@ -278,18 +278,19 @@ cat <<EOF
 ====================================================================
 StageHub is running!
 ====================================================================
-Live URL (campus / ISU VPN):
-  http://${HOST_FQDN}:${STAGEHUB_PORT}
-
-Off-campus SSH tunnel fallback (run on your laptop, then open http://localhost:${STAGEHUB_PORT}):
+Open in your browser via SSH tunnel (from campus or ISU VPN):
   ssh -L ${STAGEHUB_PORT}:127.0.0.1:${STAGEHUB_PORT} $(whoami)@portneuf.cose.isu.edu
+  Then open: http://localhost:${STAGEHUB_PORT}
+
+Direct URL (only if CS IT opens port ${STAGEHUB_PORT} in portneuf's firewall):
+  http://${HOST_FQDN}:${STAGEHUB_PORT}
 
 Demo accounts (default password 'demo123' unless SEED_PASSWORD was set):
   Admin:         admin@stagehub.com
   Stage Manager: manager@stagehub.com
   Performer:     performer@stagehub.com
 
-Day-2 commands:
+Useful commands:
   Update & redeploy: git pull && bash deploy/portneuf_deploy.sh
   Restart server:    bash deploy/start.sh
   Stop app:          bash deploy/stop.sh
