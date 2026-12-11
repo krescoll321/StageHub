@@ -121,7 +121,7 @@ function PendingRegistrations({
   }
 
   async function approveRegistration() {
-    if (!selected || !selected.isVerified || saving) return
+    if (!selected || saving) return
 
     setSaving(true)
     setError('')
@@ -341,13 +341,6 @@ function PendingRegistrations({
             </div>
           </div>
 
-          {!selected.isVerified && (
-            <div className="pending-notice">
-              This account must verify its email address
-              before it can be approved.
-            </div>
-          )}
-
           {error && (
             <div className="pending-error" role="alert">
               {error}
@@ -415,9 +408,7 @@ function PendingRegistrations({
               <button
                 type="button"
                 className="pending-approve-button"
-                disabled={
-                  saving || loading || !selected.isVerified
-                }
+                disabled={saving || loading}
                 onClick={approveRegistration}
               >
                 {saving ? 'Approving...' : 'Approve Account'}
