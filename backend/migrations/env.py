@@ -16,10 +16,8 @@ if config.config_file_name is not None:
 
 # add your model's MetaData object here
 # for 'autogenerate' support
-import os
 import sys
 from pathlib import Path
-from dotenv import load_dotenv
 
 # Add the backend directory to sys.path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -27,9 +25,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.db.base import Base
 # Import all models so they are registered with Base.metadata
 from app.db import models
+from app.db.session import DATABASE_URL
 
-load_dotenv(Path(__file__).resolve().parents[1] / ".env")
-config.set_main_option("sqlalchemy.url", os.environ["DATABASE_URL"])
+# alembic's config treats % as a template marker, so escape it (URL-encoded passwords use it)
+config.set_main_option("sqlalchemy.url", DATABASE_URL.render_as_string(hide_password=False).replace("%", "%%"))
 
 target_metadata = Base.metadata
 

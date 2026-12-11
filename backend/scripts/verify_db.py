@@ -20,7 +20,7 @@ from app.db.models import (
     ShowCode,
     User,
 )
-from app.db.session import engine
+from app.db.session import db_urls, engine
 
 failures = 0
 
@@ -218,7 +218,21 @@ def leftover_rows():
         ).scalar_one()
 
 
+def check_url_formats():
+    # hosts hand out postgres:// or postgresql:// with libpq options; both drivers must get usable URLs
+    sync, async_ = db_urls("postgres://u:p@db.example.com:5432/app?sslmode=require&channel_binding=require")
+    if (sync.drivername, async_.drivername) == ("postgresql+psycopg", "postgresql+asyncpg"):
+        ok("host URL gets the psycopg and asyncpg drivers")
+    else:
+        fail(f"host URL drivers: {sync.drivername}, {async_.drivername}")
+    if sync.query.get("sslmode") == "require" and dict(async_.query) == {"ssl": "require"}:
+        ok("sslmode becomes ssl for asyncpg only")
+    else:
+        fail(f"ssl options: sync {dict(sync.query)}, async {dict(async_.query)}")
+
+
 def main():
+    check_url_formats()
     with engine.connect() as conn:
         outer = conn.begin()
         session = Session(bind=conn, join_transaction_mode="create_savepoint")

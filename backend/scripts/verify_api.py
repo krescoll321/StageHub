@@ -116,6 +116,8 @@ def remove_same_name_member(user_id, member_id, name):
 
 
 async def run_checks(anon, admin, manager, performer):
+    r_health = await anon.get("/api/health")
+    check("health endpoint is public", r_health.status_code == 200 and r_health.json() == {"status": "ok"})
     check("anonymous request is refused", (await anon.get("/api/me")).status_code == 401)
     bad = new_client()
     r = await bad.post("/api/auth/login", data={"username": "admin@stagehub.com", "password": "nope"})

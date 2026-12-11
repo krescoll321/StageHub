@@ -13,6 +13,9 @@ from app.db.session import get_async_session
 # session import above loads .env, so AUTH_SECRET is readable here
 SECRET = os.environ["AUTH_SECRET"]
 SESSION_SECONDS = 12 * 3600
+# Plain-HTTP intranet servers (e.g. http://portneuf.cose.isu.edu:8080) must set COOKIE_SECURE=false
+# so browsers do not drop the session cookie; keep True by default for HTTPS and localhost dev.
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true").strip().lower() not in ("0", "false", "no")
 
 
 class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
@@ -30,7 +33,7 @@ async def get_user_manager(user_db: SQLAlchemyUserDatabase = Depends(get_user_db
 
 auth_backend = AuthenticationBackend(
     name="cookie",
-    transport=CookieTransport(cookie_max_age=SESSION_SECONDS),
+    transport=CookieTransport(cookie_max_age=SESSION_SECONDS, cookie_secure=COOKIE_SECURE),
     get_strategy=lambda: JWTStrategy(secret=SECRET, lifetime_seconds=SESSION_SECONDS),
 )
 

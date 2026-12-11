@@ -310,6 +310,43 @@ See [e2e/README.md](e2e/README.md) for running `e2e/test_app.py` against a throw
 
 ---
 
+## Deploying
+
+The root `Dockerfile` builds one image: it builds the frontend, and FastAPI serves those pages and `/api` from the same address, so no CORS setup is needed. Any host that can run a Dockerfile and provide PostgreSQL works.
+
+Set these environment variables on the host:
+
+| Variable | Value |
+|---|---|
+| `DATABASE_URL` | The host's PostgreSQL address. `postgres://`, `postgresql://` and `?sslmode=require` are all accepted. |
+| `AUTH_SECRET` | A long random string, e.g. `python -c "import secrets; print(secrets.token_hex(32))"` |
+| `SEED_PASSWORD` | Password for the demo accounts. Set your own, because `demo123` is published in this README. |
+| `COOKIE_SECURE` | Defaults to `true`. Set `false` only for plain-HTTP intranet hosts without TLS (such as `http://portneuf.cose.isu.edu:8080`). |
+| `PORT` | Usually set by the host; defaults to `8000`. |
+
+Each start runs `alembic upgrade head`, then `seed.py`, which only loads the demo data into an empty database. Changing `SEED_PASSWORD` later does not change existing accounts; run `python scripts/seed.py --reset` against the hosted database for that. Serve the site over HTTPS (hosts do this by default), because the login cookie is marked Secure unless `COOKIE_SECURE=false` is explicitly set.
+
+To try the image locally against the dev database:
+
+```powershell
+docker build -t stagehub .
+docker run -p 8000:8000 -e DATABASE_URL=postgresql://stagehub:devpass@host.docker.internal:5432/stagehub -e AUTH_SECRET=local-only stagehub
+```
+
+Then open `http://localhost:8000`.
+
+### Deploying on ISU `portneuf.cose.isu.edu` (No Docker / No Sudo)
+
+For hosting on ISU's shared Linux server `portneuf.cose.isu.edu` (including next-semester cohort handover), use the rootless installer script — it sets up a private user-space PostgreSQL 16 cluster, Python 3.12 (`uv`), Node.js, builds `frontend/dist`, migrates/seeds the database, starts Uvicorn, and configures `@reboot` autostart:
+
+```bash
+bash deploy/portneuf_deploy.sh
+```
+
+See [DEPLOY.md](DEPLOY.md) for full SSH deployment, off-campus tunneling, logs, database reset, and cohort handover instructions.
+
+---
+
 ## Repository Layout
 
 ```text
@@ -323,5 +360,8 @@ StageHub/
 ├── frontend/               # React 19 + TypeScript + Vite web client
 ├── e2e/                    # Playwright Chromium end-to-end test suite (see e2e/README.md)
 ├── solver/                 # Standalone OR-Tools scheduling prototype
+├── deploy/                 # Rootless portneuf.cose.isu.edu deployment scripts (portneuf_deploy.sh, start.sh, stop.sh)
+├── DEPLOY.md               # Step-by-step portneuf.cose.isu.edu hosting & next-cohort handover guide
+├── Dockerfile              # One-container build for hosting (see Deploying)
 └── .github/workflows/      # CI jobs (db-ci, frontend-ci, e2e-ci)
 ```

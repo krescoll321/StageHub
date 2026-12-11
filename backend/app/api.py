@@ -2,10 +2,12 @@
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Annotated, Literal, get_args
 
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, EmailStr, StringConstraints, model_validator
 from fastapi_users.password import PasswordHelper
 from sqlalchemy.exc import IntegrityError
@@ -509,6 +511,11 @@ async def production_users(s: AsyncSession, pid: uuid.UUID):
 
 
 api = APIRouter(prefix="/api")
+
+
+@api.get("/health")
+async def health():
+    return {"status": "ok"}
 
 
 @api.get("/me", response_model=StageHubUser)
@@ -1746,3 +1753,9 @@ async def clear_solver_schedule(ctx: Ctx = Depends(require("schedule.edit"))):
 app = FastAPI(title="Stage Hub")
 app.include_router(fastapi_users.get_auth_router(auth_backend), prefix="/api/auth", tags=["auth"])
 app.include_router(api)
+
+# The built frontend (npm run build). Served from the same address as /api, so the login cookie works
+# with no CORS setup. Mounted last so /api routes win; skipped when there is no build (dev uses Vite).
+FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+if FRONTEND_DIST.is_dir():
+    app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")
